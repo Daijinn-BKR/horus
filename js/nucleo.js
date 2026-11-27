@@ -42,7 +42,6 @@ export const esStaff = () => rol() === "admin" || ROLES_EMPRESA.includes(rol());
 // Jefe eléctrico (o admin): crea órdenes de trabajo, asigna personal y verifica trabajos. No borra.
 export const esJefe = () => rol() === "admin" || rol() === "jefe";
 export const esCliente = () => rol() === "cliente";
-export const puedeBorrar = () => esAdmin();
 export const tienePermiso = (p) => esAdmin() || (ROLES_EMPRESA.includes(rol()) && (H.perfil?.permisos || []).includes(p));
 
 // Módulos que ve el usuario en la empresa activa
