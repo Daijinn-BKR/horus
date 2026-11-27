@@ -369,11 +369,9 @@ create table if not exists eventos_sala (
 );
 create index if not exists eventos_sala_idx on eventos_sala (dispositivo_id, ts desc);
 
-create or replace function puede_ver_dispositivo(p_id text) returns boolean
-language sql stable security definer set search_path = public as $$
-  select coalesce((select es_staff(d.empresa_id) or cliente_ve(d.cliente_id, 'sala_bombas')
-                   from dispositivos d where d.id = p_id), false);
-$$;
+-- puede_ver_dispositivo() ya no se usa (lecturas_ver y eventos_ver miran la tabla dispositivos). Solo borra la función:
+-- sin "cascade", si algo dependiera de ella el script se detiene sin tocar nada.
+drop function if exists puede_ver_dispositivo(text);
 
 -- ============ HISTORIAL DE CAMBIOS ============
 create table if not exists auditoria (
