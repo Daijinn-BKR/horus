@@ -425,3 +425,8 @@ nav.modulos a svg, nav.modulos button svg { display: none; }
   .tarjeta { border-radius: 16px; padding: 16px; }
   .ficha-equipo .t-nombre { font-size: 17px; }
 }
+
+/* Audios de las observaciones internas (servicios) */
+.audio-item { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.audio-item audio { flex: 1; min-width: 0; height: 40px; }
+.audio-item .quitar { position: static; }

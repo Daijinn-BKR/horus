@@ -3,8 +3,8 @@ import {
   sb, H, $, $$, esc, aviso, msgError, vista, cargando, fecha, hoy, descargarCSV,
   clientesEmpresa, nombreCSV, checksPersonal, fotosPersonal, campoCliente, activarCampoCliente, clienteElegido, opcionesServicio, esAdmin, esCliente,
 } from "./nucleo.js";
-import { subirMedios } from "./medios.js";
-import { olvidarAvisos } from "./calendario.js";
+import { subirMedios, pintarMedios, borrarMedio } from "./medios.js";
+import { olvidarAvisos, sumar, habil } from "./calendario.js";
 
 export const rutas = [
   { patron: /^#\/servicios$/, modulo: "servicios", render: () => (esCliente() ? listaCliente() : lista()) },
@@ -18,6 +18,7 @@ const ORDINAL = ["", "primera", "segunda", "tercera", "cuarta", "quinta", "sexta
 const visitaTxt = (s) => (s.visitas > 1 ? `Visita ${s.visita} de ${s.visitas}` : "");
 const serie = (s) => s.serie_id || s.id;
 const tags = (s) => `<div class="tags">${s.tipos.map((t) => `<span class="chip info">${esc(etiquetaTipo(t, s))}</span>`).join("")}</div>`;
+const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
 // ---------- Lista (personal) ----------
 async function lista() {
@@ -37,24 +38,33 @@ async function lista() {
         ${tipos.map((t) => `<option>${esc(t)}</option>`).join("")}</select></div>
       <div><label for="h-desde">Desde</label><input type="date" id="h-desde"></div>
       <div><label for="h-hasta">Hasta</label><input type="date" id="h-hasta"></div>
+      <div><label><input type="checkbox" id="h-todos"> Ver todos</label>
+        <p class="muted small" style="margin:2px 0 0">También los terminados hace más de 1 mes</p></div>
     </div>
     <p class="muted small" id="conteo"></p>
     <div id="lista" class="lista"></div>`);
-  let datos = [];
+  let datos = [], totalPeg = {};
   const cargar = async () => {
-    let q = sb.from("servicios").select("*, clientes(nombre), servicio_personal(personal_id, personal(nombre))")
+    let q = sb.from("servicios").select("*, clientes(nombre), servicio_personal(personal_id, personal(nombre)), servicio_archivos(ruta, tipo)")
       .eq("empresa_id", H.empresa.id)
       .order("fecha", { ascending: false }).order("creado_en", { ascending: false }).limit(300);
     if ($("#h-cli").value) q = q.eq("cliente_id", $("#h-cli").value);
     if ($("#h-tipo").value) q = q.contains("tipos", [$("#h-tipo").value]);
     if ($("#h-desde").value) q = q.gte("fecha", $("#h-desde").value);
     if ($("#h-hasta").value) q = q.lte("fecha", $("#h-hasta").value);
-    const { data, error } = await q;
+    const [{ data, error }, peg] = await Promise.all([q, sb.rpc("pegajosas_por_cliente", { p_empresa: H.empresa.id })]);
     if (error) { $("#lista").innerHTML = `<p class="vacio">${esc(msgError(error))}</p>`; return; }
-    datos = data;
+    totalPeg = Object.fromEntries((peg.data || []).map((x) => [x.cliente_id, x.total]));
+    // Terminados hace más de 1 mes: la última visita de la serie es la final (N de N) y tiene más de 1 mes. Se ven con "Ver todos".
+    const limite = sumar(hoy(), -1, "meses"), ultima = {};
+    for (const s of data) if (!ultima[serie(s)] || s.visita > ultima[serie(s)].visita) ultima[serie(s)] = s;
+    const viejas = new Set(Object.values(ultima).filter((u) => u.visita >= u.visitas && u.fecha < limite).map(serie));
+    const visibles = $("#h-todos").checked ? data : data.filter((s) => !viejas.has(serie(s)));
+    const ocultos = data.length - visibles.length;
+    datos = visibles;
     // URLs firmadas de las fotos (bucket privado)
     const fotos = {};
-    const rutas = data.flatMap((s) => [s.foto_obs, s.foto].filter(Boolean));
+    const rutas = visibles.flatMap((s) => [s.foto_obs, s.foto].filter(Boolean));
     if (rutas.length) {
       const f = await sb.storage.from("servicios").createSignedUrls(rutas, 3600);
       (f.data || []).forEach((d) => { if (d.signedUrl) fotos[d.path] = d.signedUrl; });
@@ -62,41 +72,53 @@ async function lista() {
     if (!$("#lista")) return; // cambió de pantalla mientras cargaba
     // Visitas que ya existen, para saber si falta iniciar la siguiente
     const hechas = new Set(data.map((s) => serie(s) + ":" + s.visita));
-    $("#conteo").textContent = `${data.length} servicio${data.length === 1 ? "" : "s"}${data.length === 300 ? " (máximo mostrado)" : ""}`;
-    $("#lista").innerHTML = data.length ? data.map((s) => `
+    const falta = (s) => s.visita < s.visitas && !hechas.has(serie(s) + ":" + (s.visita + 1));
+    const archivos = (s) => {
+      const nv = s.servicio_archivos.filter((x) => x.tipo === "video").length, na = s.servicio_archivos.length - nv;
+      return nv || na ? `<div class="muted small">${[nv && plural(nv, "video", "videos"), na && plural(na, "audio", "audios")].filter(Boolean).join(" · ")}
+        · <a href="#/servicios/${s.id}/editar">ver</a></div>` : "";
+    };
+    $("#conteo").textContent = `${plural(visibles.length, "servicio", "servicios")}${data.length === 300 ? " (máximo mostrado)" : ""}`
+      + (ocultos ? ` · ${ocultos} oculto${ocultos === 1 ? "" : "s"} por estar terminado${ocultos === 1 ? "" : "s"} hace más de 1 mes (marca “Ver todos”)` : "");
+    $("#lista").innerHTML = visibles.length ? visibles.map((s) => `
       <div class="tarjeta">
         <div class="t-top">
           <div><strong>${esc(s.clientes?.nombre)}</strong><div class="muted small">${fecha(s.fecha)}${s.iv ? " · IV " + esc(s.iv) : ""}${s.csi ? " · CSI " + esc(s.csi) : ""}${s.visitas > 1 ? " · " + visitaTxt(s) : ""}</div></div>
           <div class="acciones" style="margin:0">
             <a class="btn chico" href="#/servicios/${s.id}/editar">Editar</a>
-            ${s.visita < s.visitas && !hechas.has(serie(s) + ":" + (s.visita + 1))
-              ? `<a class="btn primary chico" href="#/servicios/${s.id}/siguiente">Iniciar ${ORDINAL[s.visita + 1] || "siguiente"} visita</a>` : ""}
+            ${falta(s) ? `<a class="btn primary chico" href="#/servicios/${s.id}/siguiente">Iniciar ${ORDINAL[s.visita + 1] || "siguiente"} visita</a>` : ""}
             ${esAdmin() ? `<button class="peligro chico" data-del="${s.id}">Eliminar</button>` : ""}
           </div>
         </div>
         ${tags(s)}
         <div class="muted small">Personal: ${s.servicio_personal.map((x) => esc(x.personal?.nombre)).join(", ") || "—"}</div>
-        ${s.observaciones ? `<p style="margin:8px 0 0;white-space:pre-wrap">${esc(s.observaciones)}</p>` : ""}
+        ${falta(s) && s.proxima_fecha ? `<div class="muted small">${ORDINAL[s.visita + 1] ? ORDINAL[s.visita + 1][0].toUpperCase() + ORDINAL[s.visita + 1].slice(1) : "Siguiente"} visita: <b>${fecha(s.proxima_fecha)}</b></div>` : ""}
+        ${s.pegajosas_agregadas || s.pegajosas_quitadas ? `<div class="muted small">Pegajosas: +${s.pegajosas_agregadas} / −${s.pegajosas_quitadas} · el cliente tiene ${totalPeg[s.cliente_id] ?? "—"}</div>` : ""}
+        ${s.observaciones ? `<p style="margin:8px 0 0;white-space:pre-wrap"><span class="muted small">Observaciones internas:</span> ${esc(s.observaciones)}</p>` : ""}
+        ${archivos(s)}
         ${[[s.foto_obs, "Foto de las observaciones del IV"], [s.foto, "Foto del IV"]].filter(([r]) => fotos[r]).map(([r, alt]) =>
           `<a href="${esc(fotos[r])}" target="_blank" rel="noopener"><img src="${esc(fotos[r])}" alt="${alt}" title="${alt}"
           loading="lazy" style="margin:8px 8px 0 0;max-width:160px;max-height:120px;border-radius:8px;object-fit:cover"></a>`).join("")}
-      </div>`).join("") : `<p class="vacio">Sin servicios registrados.</p>`;
+      </div>`).join("") : `<p class="vacio">${ocultos ? "No hay servicios en curso ni terminados en el último mes." : "Sin servicios registrados."}</p>`;
     $$("#lista [data-del]").forEach((b) => (b.onclick = async () => {
       if (!confirm("¿Eliminar este servicio? No se puede deshacer.")) return;
-      const x = datos.find((y) => y.id === b.dataset.del), rutas = [x?.foto, x?.foto_obs].filter(Boolean);
+      const x = datos.find((y) => y.id === b.dataset.del);
+      const rutas = [x?.foto, x?.foto_obs, ...(x?.servicio_archivos || []).map((a) => a.ruta)].filter(Boolean);
       const { error: e } = await sb.from("servicios").delete().eq("id", b.dataset.del);
       if (e) aviso(msgError(e), true);
       else {
-        if (rutas.length) await sb.storage.from("servicios").remove(rutas); // las fotos solo se borran si el servicio ya no existe
+        if (rutas.length) await sb.storage.from("servicios").remove(rutas); // los archivos solo se borran si el servicio ya no existe
         aviso("Servicio eliminado.");
       }
       cargar();
     }));
   };
-  ["#h-cli", "#h-tipo", "#h-desde", "#h-hasta"].forEach((s) => ($(s).onchange = cargar));
+  ["#h-cli", "#h-tipo", "#h-desde", "#h-hasta", "#h-todos"].forEach((s) => ($(s).onchange = cargar));
   $("#btn-csv").onclick = () => descargarCSV(nombreCSV("servicios", "h"),
-    ["Fecha", "IV", "CSI", "Visita", "Cliente", "Tipos", "Otros", "Personal", "Observaciones"],
-    datos.map((s) => [s.fecha, s.iv, s.csi, `${s.visita} de ${s.visitas}`, s.clientes?.nombre, s.tipos, s.otros_detalle, s.servicio_personal.map((x) => x.personal?.nombre), s.observaciones]));
+    ["Fecha", "IV", "CSI", "Visita", "Próxima visita", "Cliente", "Tipos", "Otros", "Personal",
+      "Pegajosas agregadas", "Pegajosas quitadas", "Pegajosas del cliente", "Observaciones internas"],
+    datos.map((s) => [s.fecha, s.iv, s.csi, `${s.visita} de ${s.visitas}`, s.proxima_fecha, s.clientes?.nombre, s.tipos, s.otros_detalle,
+      s.servicio_personal.map((x) => x.personal?.nombre), s.pegajosas_agregadas, s.pegajosas_quitadas, totalPeg[s.cliente_id] ?? 0, s.observaciones]));
   cargar();
 }
 
@@ -104,32 +126,28 @@ async function lista() {
 // id: editar ese servicio · desde: nueva visita que sigue a ese servicio
 async function formulario(id, desde = null) {
   cargando();
-  let s = { cliente_id: "", fecha: hoy(), tipos: [], otros_detalle: "", observaciones: "", ops: [], iv: "", visita: 1, visitas: 1, serie_id: null, foto: null, foto_obs: null };
+  let s = { cliente_id: "", fecha: hoy(), tipos: [], otros_detalle: "", observaciones: "", ops: [], iv: "", visita: 1, visitas: 1, serie_id: null,
+    foto: null, pegajosas_agregadas: 0, pegajosas_quitadas: 0, proxima_fecha: null };
   if (id || desde) {
     const { data, error } = await sb.from("servicios").select("*, servicio_personal(personal_id)").eq("id", id || desde).maybeSingle();
     if (error || !data) { vista(`<a href="#/servicios" class="volver">← Servicios</a><p class="vacio">No se encontró el servicio.</p>`); return; }
     s = { ...data, ops: data.servicio_personal.map((x) => x.personal_id) };
-    // Siguiente visita: mismo cliente, servicio y personal; IV, fecha y fotos nuevos
-    if (desde) s = { ...s, id: undefined, fecha: hoy(), iv: "", csi: "", observaciones: "", foto: null, foto_obs: null, estanques: null, visita: data.visita + 1, serie_id: serie(data) };
+    // Siguiente visita: mismo cliente, servicio y personal, en la fecha que se programó; lo demás nuevo. SEAP ya no se ofrece.
+    if (desde) s = { ...s, id: undefined, fecha: data.proxima_fecha || hoy(), iv: "", csi: "", observaciones: "", foto: null, foto_obs: null,
+      tipos: data.tipos.filter((t) => t !== "SEAP"), sanitizacion_id: null, estanques: null,
+      pegajosas_agregadas: 0, pegajosas_quitadas: 0, proxima_fecha: null, visita: data.visita + 1, serie_id: serie(data) };
   }
-  const [clientes, pers, coord] = await Promise.all([
+  const [clientes, pers, arch] = await Promise.all([
     clientesEmpresa(),
     sb.from("personal").select("*").eq("empresa_id", H.empresa.id).order("nombre"),
-    opcionesServicio().includes("SEAP") ? sb.rpc("sanitizaciones_coordinadas", { p_empresa: H.empresa.id }) : { data: [] },
+    id ? sb.from("servicio_archivos").select("*").eq("servicio_id", id).order("creado_en") : { data: [] },
   ]);
-  // SEAP: solo clientes con una sanitización coordinada; los estanques se descuentan de la sanitización elegida.
-  // Al editar se mantiene la sanitización que ya tenía, aunque ya esté finalizada.
-  const sans = coord.data || [];
-  if (s.sanitizacion_id && !sans.some((x) => x.id === s.sanitizacion_id)) {
-    sans.push({ id: s.sanitizacion_id, cliente_id: s.cliente_id, lugar: "Sanitización finalizada", pendientes: 0 });
-  }
-  const porHacer = (x) => x.pendientes + (x.id === s.sanitizacion_id ? s.estanques || 0 : 0);
-  const coordinados = new Set(sans.map((x) => x.cliente_id));
-  const seapMarcado = () => $$("#f-tipos input:checked").some((i) => i.value === "SEAP");
+  let archivos = arch.data || [];
   const personal = (pers.data || []).filter((p) => p.activo || s.ops.includes(p.id));
   // En un servicio nuevo, quien lo registra aparece marcado si está vinculado a Personal
   const marcados = id || desde ? s.ops : personal.filter((p) => p.activo && p.usuario_id === H.usuario.id).map((p) => p.id);
   const tipos = [...new Set([...opcionesServicio(), ...s.tipos])];
+  const siguiente = ORDINAL[s.visita + 1] || "siguiente";
   const campoFoto = (k, titulo, nota) => `
       <label>${titulo} <span class="muted small">(${nota})</span>${s[k] ? ` <span class="muted small">· ya tiene una; elige otra para reemplazarla</span>` : ""}</label>
       <div class="acciones" style="margin:0;align-items:center">
@@ -142,20 +160,15 @@ async function formulario(id, desde = null) {
     <form id="form-srv" class="panel" novalidate>
       <label for="f-cliente" class="req">Cliente</label>
       ${campoCliente("f-cliente", clientes.find((c) => c.id === s.cliente_id))}
-      <div id="seap-box" ${s.tipos.includes("SEAP") ? "" : "hidden"}>
-        <p class="muted small">SEAP: solo aparecen los clientes con una sanitización coordinada. Los estanques se descuentan de los pendientes.</p>
-        <div class="grid2">
-          <div><label for="f-san" class="req">Sanitización</label><select id="f-san"></select></div>
-          <div><label for="f-estanques" class="req">Estanques sanitizados</label>
-            <input id="f-estanques" type="number" inputmode="numeric" min="1" step="1" value="${s.estanques || ""}"></div>
-        </div>
-      </div>
       <div class="grid2">
         <div><label for="f-fecha" class="req">Fecha</label><input id="f-fecha" type="date" value="${s.fecha}"></div>
         <div><label for="f-iv" class="req">IV (informe de visita)</label><input id="f-iv" inputmode="numeric" pattern="[0-9]{4,}" placeholder="Mínimo 4 números" value="${esc(s.iv || "")}"></div>
         <div><label for="f-visitas" class="req">Número de visitas</label><input id="f-visitas" type="number" inputmode="numeric" min="${s.visita}" step="1" value="${s.visitas}"></div>
         <div id="csi-box" ${s.visita === s.visitas ? "" : "hidden"}><label for="f-csi" class="req">CSI (última visita)</label>
           <input id="f-csi" inputmode="numeric" maxlength="5" pattern="[0-9]{5}" placeholder="5 números" value="${esc(s.csi || "")}"></div>
+        <div id="prox-box" ${s.visita < s.visitas ? "" : "hidden"}><label for="f-prox" class="req">Fecha de la ${siguiente} visita</label>
+          <input id="f-prox" type="date" value="${esc(s.proxima_fecha || "")}">
+          <p class="muted small" style="margin:4px 0 0">De lunes a viernes: si cae sábado pasa al viernes y si cae domingo, al lunes.</p></div>
         <div><label>Esta visita</label><p style="margin:8px 0">${s.visita}${s.visita > 1 ? ` <span class="muted small">(${ORDINAL[s.visita] || "siguiente"} visita)</span>` : ""}</p></div>
       </div>
       <label class="req">Personal</label>
@@ -170,25 +183,69 @@ async function formulario(id, desde = null) {
       <div id="otros-box" ${s.tipos.includes("Otros") ? "" : "hidden"}>
         <label for="f-otros" class="req">Especifica "Otros"</label><input id="f-otros" value="${esc(s.otros_detalle)}">
       </div>
-      ${campoFoto("foto_obs", "Foto observaciones", "una foto de las observaciones del IV")}
+      <div class="grid2">
+        <div><label for="f-peg-mas">Pegajosas agregadas</label>
+          <input id="f-peg-mas" type="number" inputmode="numeric" min="0" step="1" value="${s.pegajosas_agregadas || 0}"></div>
+        <div><label for="f-peg-menos">Pegajosas quitadas</label>
+          <input id="f-peg-menos" type="number" inputmode="numeric" min="0" step="1" value="${s.pegajosas_quitadas || 0}"></div>
+      </div>
+      <p class="muted small" id="f-peg-total" style="margin:4px 0 0"></p>
+      <label for="f-obs">Observaciones internas <span class="muted small">(no las ve el cliente)</span></label>
+      <textarea id="f-obs" rows="3">${esc(s.observaciones || "")}</textarea>
+      <div id="srv-audios"></div>
+      <div id="f-audios"></div>
+      <div class="acciones" style="margin:0;align-items:center">
+        <button type="button" id="f-grabar">Grabar audio</button>
+        <label class="btn subir">Subir audio<input type="file" id="f-audio" accept="audio/*" multiple></label></div>
+      <label>Videos</label>
+      <div id="srv-videos" class="videos"></div>
+      <div class="acciones" style="margin:0;align-items:center">
+        <label class="btn subir">+ Agregar videos<input type="file" data-video accept="video/*" multiple></label>
+        <label class="btn subir">Grabar video<input type="file" data-video accept="video/*" capture="environment"></label>
+        <span class="muted small" id="f-videos-n"></span></div>
+      <p class="muted small" style="margin:4px 0 0">Máximo 50 MB por video.</p>
       ${campoFoto("foto", "Foto", "el IV completo y otras cosas, opcional")}
       <div class="guardar"><a class="btn" href="#/servicios">Cancelar</a>
         <button class="primary" type="submit" id="btn-guardar">${id ? "Guardar cambios" : "Guardar servicio"}</button></div>
     </form>`);
-  const pintarSan = () => {
-    const l = sans.filter((x) => x.cliente_id === $("#f-cliente").dataset.id), sel = $("#f-san").value || s.sanitizacion_id;
-    $("#f-san").innerHTML = l.length
-      ? l.map((x) => `<option value="${x.id}"${x.id === sel ? " selected" : ""}>${esc(x.lugar)} · quedan ${porHacer(x)} estanque${porHacer(x) === 1 ? "" : "s"}</option>`).join("")
-      : `<option value="">— Elige primero el cliente —</option>`;
-  };
-  pintarSan();
-  // Con SEAP marcado, la búsqueda es solo entre los clientes con una sanitización coordinada
   fotosPersonal($("#f-ops", v));
-  activarCampoCliente($("#f-cliente", v), { local: () => (seapMarcado() ? clientes.filter((c) => coordinados.has(c.id)) : null) });
-  $("#f-cliente", v).onchange = pintarSan;
-  // CSI: se entrega con la última visita (visita N de N)
-  $("#f-visitas", v).oninput = () => { $("#csi-box").hidden = Number($("#f-visitas").value) !== s.visita; };
-  // Cada foto: de la cámara o de la galería (la última que se elija)
+  activarCampoCliente($("#f-cliente", v));
+
+  // Pegajosas: el total del cliente sin contar esta visita, y cómo queda con ella
+  let previo = null;
+  const num = (sel) => Number($(sel).value) || 0;
+  const mostrarPeg = () => {
+    if (previo == null) { $("#f-peg-total").textContent = ""; return; }
+    $("#f-peg-total").textContent = `El cliente tenía ${plural(previo, "pegajosa", "pegajosas")}; con esta visita quedan ${previo + num("#f-peg-mas") - num("#f-peg-menos")}.`;
+  };
+  const pintarPeg = async () => {
+    const cid = $("#f-cliente").dataset.id;
+    previo = null;
+    if (cid) {
+      let q = sb.from("servicios").select("pegajosas_agregadas, pegajosas_quitadas").eq("cliente_id", cid);
+      if (id) q = q.neq("id", id);
+      const { data, error } = await q;
+      if (!$("#f-peg-total") || $("#f-cliente").dataset.id !== cid) return; // cambió de pantalla o de cliente
+      if (!error) previo = data.reduce((t, x) => t + x.pegajosas_agregadas - x.pegajosas_quitadas, 0);
+    }
+    mostrarPeg();
+  };
+  $("#f-cliente", v).onchange = pintarPeg;
+  $("#f-peg-mas", v).oninput = $("#f-peg-menos", v).oninput = mostrarPeg;
+  pintarPeg();
+
+  // CSI en la última visita (N de N); si faltan visitas, se pide la fecha de la siguiente
+  $("#f-visitas", v).oninput = () => {
+    const ultima = Number($("#f-visitas").value) === s.visita;
+    $("#csi-box").hidden = !ultima;
+    $("#prox-box").hidden = ultima;
+  };
+  $("#f-prox", v).onchange = () => {
+    const x = $("#f-prox"), h = x.value && habil(x.value);
+    if (h && h !== x.value) { aviso(`${fecha(x.value)} cae ${h < x.value ? "sábado" : "domingo"}: la visita queda el ${fecha(h)}.`); x.value = h; }
+  };
+
+  // Foto del IV: de la cámara o de la galería (la última que se elija)
   const elegidas = {};
   $$("[data-foto]", v).forEach((inp) => (inp.onchange = () => {
     const k = inp.dataset.foto;
@@ -196,19 +253,78 @@ async function formulario(id, desde = null) {
     inp.value = "";
     $("#nombre-" + k).textContent = elegidas[k] ? "✓ " + elegidas[k].name : "";
   }));
+
+  // Videos nuevos (galería o cámara): se suben al guardar
+  const videos = [];
+  $$("[data-video]", v).forEach((inp) => (inp.onchange = () => {
+    videos.push(...inp.files);
+    inp.value = "";
+    $("#f-videos-n").textContent = videos.length ? "✓ " + plural(videos.length, "video nuevo", "videos nuevos") : "";
+  }));
+
+  // Audios nuevos (grabados aquí o subidos): se escuchan antes de guardar y se suben al guardar
+  const audios = [];
+  const pintarAudios = () => {
+    const c = $("#f-audios");
+    if (!c) return;
+    c.innerHTML = audios.map((a, i) => `<div class="audio-item"><audio controls src="${a.url}"></audio>
+      <button type="button" class="chico" data-quitar-audio="${i}">Quitar</button></div>`).join("");
+  };
+  const agregarAudio = (file) => { audios.push({ file, url: URL.createObjectURL(file) }); pintarAudios(); };
+  $("#f-audios", v).onclick = (ev) => {
+    const i = ev.target.closest("[data-quitar-audio]")?.dataset.quitarAudio;
+    if (i == null) return;
+    URL.revokeObjectURL(audios[i].url);
+    audios.splice(Number(i), 1);
+    pintarAudios();
+  };
+  $("#f-audio", v).onchange = (ev) => { [...ev.target.files].forEach(agregarAudio); ev.target.value = ""; };
+  let rec = null;
+  $("#f-grabar", v).onclick = async () => {
+    const b = $("#f-grabar");
+    if (rec) { rec.stop(); return; }
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return aviso("Este navegador no puede grabar audio. Usa “Subir audio”.", true);
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch { return aviso("No se pudo usar el micrófono. Revisa el permiso del navegador para este sitio.", true); }
+    const trozos = [];
+    rec = new MediaRecorder(stream);
+    rec.ondataavailable = (e) => { if (e.data.size) trozos.push(e.data); };
+    rec.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      const tipo = (rec.mimeType || trozos[0]?.type || "audio/webm").split(";")[0];
+      const ext = tipo.includes("mp4") ? "m4a" : tipo.includes("ogg") ? "ogg" : "webm";
+      rec = null;
+      b.textContent = "Grabar audio";
+      b.classList.remove("peligro");
+      if (trozos.length) agregarAudio(new File(trozos, `audio-${audios.length + 1}.${ext}`, { type: tipo }));
+    };
+    rec.start();
+    b.textContent = "Detener grabación";
+    b.classList.add("peligro");
+    window.addEventListener("hashchange", () => rec?.stop(), { once: true }); // al salir, se suelta el micrófono
+  };
+
+  // Videos y audios ya guardados (al editar). Solo el admin los borra.
+  const pintarExistentes = () => pintarMedios({
+    bucket: "servicios", items: archivos, cv: $("#srv-videos", v), ca: $("#srv-audios", v),
+    puedeQuitar: () => esAdmin(),
+    alQuitar: async (x) => {
+      if (await borrarMedio("servicios", x, () => sb.from("servicio_archivos").delete().eq("id", x.id).select("id"))) {
+        archivos = archivos.filter((y) => y.id !== x.id);
+        pintarExistentes();
+      }
+    },
+  });
+  if (archivos.length) pintarExistentes();
+
   $("#f-tipos", v).onchange = () => {
-    const marcados = $$("#f-tipos input:checked").map((i) => i.value), seap = marcados.includes("SEAP");
-    $("#otros-box").hidden = !marcados.includes("Otros");
-    $("#seap-box").hidden = !seap;
-    const fc = $("#f-cliente");
-    if (seap && (fc.dataset.rut || (fc.dataset.id && !coordinados.has(fc.dataset.id)))) { // sin nada coordinado: queda sin elegir
-      fc.value = ""; fc.dataset.id = ""; fc.dataset.rut = "";
-    }
-    pintarSan();
+    $("#otros-box").hidden = !$$("#f-tipos input:checked").some((i) => i.value === "Otros");
   };
 
   $("#form-srv", v).onsubmit = async (ev) => {
     ev.preventDefault();
+    if (rec) return aviso("Detén la grabación del audio antes de guardar.", true);
     const cliente_id = await clienteElegido($("#f-cliente")), fechaS = $("#f-fecha").value;
     if (cliente_id === undefined) return;
     const tiposSel = $$("#f-tipos input:checked").map((i) => i.value);
@@ -224,12 +340,16 @@ async function formulario(id, desde = null) {
     if (!Number.isInteger(visitas) || visitas < s.visita) return aviso(`El número de visitas debe ser ${s.visita} o más.`, true);
     const ultima = visitas === s.visita, csi = ultima ? $("#f-csi").value.trim() : null;
     if (ultima && !/^[0-9]{5}$/.test(csi)) { $("#f-csi").focus(); return aviso("En la última visita va el CSI: 5 números.", true); }
-    const seap = tiposSel.includes("SEAP");
-    const sanitizacion_id = seap ? $("#f-san").value : null, estanques = seap ? Number($("#f-estanques").value) : null;
-    if (seap && !sanitizacion_id) return aviso("SEAP: el cliente no tiene una sanitización coordinada.", true);
-    if (seap && !(Number.isInteger(estanques) && estanques >= 1)) { $("#f-estanques").focus(); return aviso("Indica cuántos estanques se sanitizaron.", true); }
-    const fila = { cliente_id, fecha: fechaS, tipos: tiposSel, otros_detalle: otros, observaciones: s.observaciones || null, iv, visitas,
-      sanitizacion_id, estanques, csi };
+    const prox = ultima ? null : $("#f-prox").value && habil($("#f-prox").value);
+    if (!ultima && !prox) { $("#f-prox").focus(); return aviso(`Indica la fecha de la ${siguiente} visita.`, true); }
+    if (prox && prox <= fechaS) { $("#f-prox").focus(); return aviso(`La ${siguiente} visita debe ser después de esta.`, true); }
+    const pegMas = Number($("#f-peg-mas").value || 0), pegMenos = Number($("#f-peg-menos").value || 0);
+    if (![pegMas, pegMenos].every((n) => Number.isInteger(n) && n >= 0)) return aviso("Las pegajosas deben ser números enteros (0 o más).", true);
+    if (previo != null && pegMenos > previo + pegMas) return aviso(`No se pueden quitar ${pegMenos} pegajosas: el cliente tiene ${previo + pegMas}.`, true);
+    // SEAP ya no se ofrece: un servicio SEAP antiguo conserva su sanitización y estanques tal cual
+    const fila = { cliente_id, fecha: fechaS, tipos: tiposSel, otros_detalle: otros, observaciones: $("#f-obs").value.trim() || null, iv, visitas,
+      sanitizacion_id: s.sanitizacion_id || null, estanques: s.estanques || null, csi,
+      pegajosas_agregadas: pegMas, pegajosas_quitadas: pegMenos, proxima_fecha: prox || null };
     if (!id) Object.assign(fila, { empresa_id: H.empresa.id, visita: s.visita, serie_id: s.serie_id });
     const btn = $("#btn-guardar");
     btn.disabled = true;
@@ -238,20 +358,31 @@ async function formulario(id, desde = null) {
     if (r.error) { btn.disabled = false; return aviso("Error al guardar: " + msgError(r.error), true); }
     const sid = r.data;
     olvidarAvisos(); // la próxima visita del calendario puede haber cambiado
-    for (const k of ["foto_obs", "foto"]) {
-      if (!elegidas[k]) continue;
-      const ok = await subirMedios({ bucket: "servicios", carpeta: H.empresa.id, files: [elegidas[k]], tipo: "foto",
-        registrar: (ruta) => sb.from("servicios").update({ [k]: ruta }).eq("id", sid) });
-      if (!ok) { btn.disabled = false; location.hash = `#/servicios/${sid}/editar`; return; } // el servicio quedó guardado; falta la foto
+    // Archivos: si alguno no se sube, el servicio ya quedó guardado y se abre para volver a agregarlo
+    const reabrir = () => {
+      const destino = `#/servicios/${sid}/editar`;
+      if (location.hash === destino) formulario(sid); else location.hash = destino;
+    };
+    if (elegidas.foto) {
+      const ok = await subirMedios({ bucket: "servicios", carpeta: H.empresa.id, files: [elegidas.foto], tipo: "foto",
+        registrar: (ruta) => sb.from("servicios").update({ foto: ruta }).eq("id", sid) });
+      if (!ok) return reabrir();
       // shortcut: la foto anterior solo se borra si la subió este usuario o es admin; si no, queda sin uso en el bucket
-      if (s[k]) await sb.storage.from("servicios").remove([s[k]]);
+      if (s.foto) await sb.storage.from("servicios").remove([s.foto]);
     }
+    const carpeta = `${H.empresa.id}/${sid}`;
+    const registrar = (ruta, t) => sb.from("servicio_archivos").insert({ servicio_id: sid, ruta, tipo: t });
+    let faltan = 0;
+    if (videos.length) faltan += videos.length - await subirMedios({ bucket: "servicios", carpeta, files: videos, tipo: "video", registrar });
+    if (audios.length) faltan += audios.length - await subirMedios({ bucket: "servicios", carpeta, files: audios.map((a) => a.file), tipo: "audio", registrar });
+    if (faltan) { aviso(`El servicio quedó guardado, pero no se ${faltan === 1 ? "subió 1 archivo" : `subieron ${faltan} archivos`}. Vuelve a agregarlo${faltan === 1 ? "" : "s"}.`, true); return reabrir(); }
     aviso(id ? "Cambios guardados." : "Servicio registrado.");
     location.hash = "#/servicios";
   };
 }
 
 // ---------- Vista del cliente ----------
+// Las observaciones son internas: el cliente ve fecha, tipos y personal
 async function listaCliente() {
   cargando();
   const { data, error } = await sb.rpc("mis_servicios");
@@ -262,7 +393,6 @@ async function listaCliente() {
         <strong>${fecha(s.fecha)}</strong>
         ${tags(s)}
         <div class="muted small">Personal: ${esc((s.personal || []).join(", ") || "—")}</div>
-        ${s.observaciones ? `<p style="margin:8px 0 0;white-space:pre-wrap">${esc(s.observaciones)}</p>` : ""}
       </div>`).join("") : `<p class="vacio">No tienes servicios registrados.</p>`}
   </div>`);
 }

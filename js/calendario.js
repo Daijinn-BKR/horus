@@ -22,6 +22,11 @@ export function sumar(iso, cada, unidad) {
   const ultimoDia = new Date(Date.UTC(y, m - 1 + cada + 1, 0)).getUTCDate();
   return new Date(Date.UTC(y, m - 1 + cada, Math.min(d, ultimoDia))).toISOString().slice(0, 10);
 }
+// Las visitas programadas son de lunes a viernes: sábado pasa al viernes y domingo al lunes (igual que dia_habil() en la base)
+export function habil(iso) {
+  const [y, m, d] = iso.split("-").map(Number), dia = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return dia === 6 ? sumar(iso, -1, "dias") : dia === 0 ? sumar(iso, 1, "dias") : iso;
+}
 const diasHasta = (iso) => Math.round((Date.parse(iso) - Date.parse(hoy())) / 86400000);
 const UNIDAD = { dias: ["día", "días"], semanas: ["semana", "semanas"], meses: ["mes", "meses"] };
 const cadaTxt = (p) => (p.cada === 1 ? `cada ${UNIDAD[p.unidad][0]}` : `cada ${p.cada} ${UNIDAD[p.unidad][1]}`);
@@ -33,8 +38,21 @@ const cuando = (p) => {
 };
 
 // Planes con su próxima visita (se guarda 5 minutos para la campanita, que se pinta en cada cambio de pantalla)
-let cache = { clave: null, t: 0, datos: [] }, cacheSinRut = { clave: null, t: 0, datos: [] };
-export function olvidarAvisos() { cache.t = 0; cacheSinRut.t = 0; cacheFact.t = 0; }
+let cache = { clave: null, t: 0, datos: [] }, cacheSinRut = { clave: null, t: 0, datos: [] }, cacheSig = { clave: null, t: 0, datos: [] };
+export function olvidarAvisos() { cache.t = 0; cacheSinRut.t = 0; cacheFact.t = 0; cacheSig.t = 0; }
+// Siguientes visitas de servicios con más de una visita (la fecha se pone al registrar la visita anterior)
+async function siguientes(forzar = false) {
+  const clave = H.empresa?.id;
+  if (!forzar && cacheSig.clave === clave && Date.now() - cacheSig.t < 300000) return cacheSig.datos;
+  const { data, error } = await sb.rpc("visitas_siguientes", { p_empresa: clave });
+  if (error) throw error;
+  cacheSig = { clave, t: Date.now(), datos: data };
+  return data;
+}
+const tiposTxt = (x) => x.tipos.map((t) => (t === "Otros" && x.otros_detalle ? "Otros: " + x.otros_detalle : t)).join(", ");
+const filaSiguiente = (x) => `<div class="tarjeta"><div class="t-top">
+    <div><strong>${esc(x.cliente)}</strong> · ${esc(tiposTxt(x))}<div class="muted small">visita ${x.visita} de ${x.visitas} · fecha: <b>${fecha(x.proxima)}</b></div></div>
+    <div class="acciones" style="margin:0">${cuando(x)}<a class="btn chico primary" href="#/servicios/${x.servicio_id}/siguiente">Iniciar visita</a></div></div></div>`;
 // Clientes creados sin RUT (urgentes): aparecen en la campanita hasta que alguien completa su RUT
 async function sinRut(forzar = false) {
   const clave = H.empresa?.id;
@@ -85,6 +103,7 @@ export async function contarAvisos() {
   try { n += (await sinRut()).length; } catch { /* sin la función en la base todavía */ }
   if (moduloActivo("servicios")) {
     try { n += (await planes()).filter((p) => p.activo && diasHasta(p.proxima) <= AVISO_DIAS).length; } catch { /* idem */ }
+    try { n += (await siguientes()).filter((x) => diasHasta(x.proxima) <= AVISO_DIAS).length; } catch { /* idem */ }
   }
   return n;
 }
@@ -92,11 +111,14 @@ export async function contarAvisos() {
 // Página de la campanita
 async function avisos() {
   cargando();
-  let urgentes = [], visitas = [], facturas = null;
+  let urgentes = [], visitas = [], sig = [], facturas = null;
   try { facturas = await facturasPendientes(true); } catch { /* sin la tabla en la base todavía */ }
   try {
     urgentes = await sinRut(true);
-    if (moduloActivo("servicios")) visitas = (await planes(true)).filter((p) => p.activo && diasHasta(p.proxima) <= AVISO_DIAS);
+    if (moduloActivo("servicios")) {
+      visitas = (await planes(true)).filter((p) => p.activo && diasHasta(p.proxima) <= AVISO_DIAS);
+      sig = (await siguientes(true)).filter((x) => diasHasta(x.proxima) <= AVISO_DIAS);
+    }
   } catch (e) { vista(`<p class="vacio">${esc(msgError(e))}</p>`); return; }
   const v = vista(`<h1>Avisos</h1>
     ${facturas !== null ? avisoFacturasHTML(facturas) : ""}
@@ -108,7 +130,7 @@ async function avisos() {
           <button class="chico primary" data-guardar="${c.id}">Guardar RUT</button></div></div></div>`).join("")
         : `<p class="muted">No hay clientes sin RUT.</p>`}</div></div>
     ${moduloActivo("servicios") ? `<div class="panel"><h2>Visitas atrasadas o de los próximos ${AVISO_DIAS} días</h2>
-      <div class="lista">${visitas.length ? visitas.map((p) => `<div class="tarjeta"><div class="t-top">
+      <div class="lista">${visitas.length || sig.length ? sig.map(filaSiguiente).join("") + visitas.map((p) => `<div class="tarjeta"><div class="t-top">
         <div><strong>${esc(p.cliente)}</strong> · ${esc(p.tipo)}<div class="muted small">próxima: <b>${fecha(p.proxima)}</b></div></div>
         <div class="acciones" style="margin:0">${cuando(p)}</div></div></div>`).join("") : `<p class="muted">No hay visitas próximas.</p>`}</div>
       <a class="btn" href="#/servicios/calendario">Ver calendario</a></div>` : ""}`);
@@ -130,8 +152,8 @@ async function avisos() {
 
 async function calendario() {
   cargando();
-  let datos;
-  try { datos = await planes(true); } catch (e) { vista(`<p class="vacio">${esc(msgError(e))}</p>`); return; }
+  let datos, sig;
+  try { [datos, sig] = await Promise.all([planes(true), siguientes(true)]); } catch (e) { vista(`<p class="vacio">${esc(msgError(e))}</p>`); return; }
   const puede = esJefe();
   const tipos = opcionesServicio().filter((t) => t !== "Otros");
   let mes = hoy().slice(0, 7); // "aaaa-mm"
@@ -168,8 +190,9 @@ async function calendario() {
       <div class="acciones" style="margin:0">${cuando(p)}${extra}</div></div></div>`;
 
   const activos = datos.filter((p) => p.activo);
-  const pronto = activos.filter((p) => diasHasta(p.proxima) <= AVISO_DIAS);
-  $("#cal-pronto", v).innerHTML = pronto.length ? pronto.map((p) => fila(p)).join("") : `<p class="muted">No hay visitas en los próximos ${AVISO_DIAS} días.</p>`;
+  const pronto = activos.filter((p) => diasHasta(p.proxima) <= AVISO_DIAS), sigPronto = sig.filter((x) => diasHasta(x.proxima) <= AVISO_DIAS);
+  $("#cal-pronto", v).innerHTML = pronto.length || sigPronto.length ? sigPronto.map(filaSiguiente).join("") + pronto.map((p) => fila(p)).join("")
+    : `<p class="muted">No hay visitas en los próximos ${AVISO_DIAS} días.</p>`;
 
   $("#cal-planes", v).innerHTML = datos.length ? datos.map((p) => fila(p, `${p.activo ? "" : `<span class="chip">Pausado</span>`}
       ${puede ? `<button class="chico" data-editar="${p.id}">Editar</button>
@@ -181,12 +204,16 @@ async function calendario() {
   const pintarMes = () => {
     const [y, m] = mes.split("-").map(Number);
     const desde = `${mes}-01`, dias = new Date(Date.UTC(y, m, 0)).getUTCDate(), hasta = `${mes}-${String(dias).padStart(2, "0")}`;
-    const visitas = [];
+    const visitas = [], fin = sumar(hasta, 1, "dias"); // un sábado 1° del mes siguiente cae el viernes de este mes
     for (const p of activos) {
       let d = p.proxima;
       while (d < desde) d = sumar(d, p.cada, p.unidad);
-      for (; d <= hasta; d = sumar(d, p.cada, p.unidad)) visitas.push({ ...p, dia: d, estimada: d !== p.proxima });
+      for (; d <= fin; d = sumar(d, p.cada, p.unidad)) {
+        const dia = habil(d);
+        if (dia >= desde && dia <= hasta) visitas.push({ ...p, dia, estimada: d !== p.proxima });
+      }
     }
+    for (const x of sig) if (x.proxima >= desde && x.proxima <= hasta) visitas.push({ cliente: x.cliente, tipo: `${tiposTxt(x)} (visita ${x.visita} de ${x.visitas})`, dia: x.proxima });
     visitas.sort((a, b) => a.dia.localeCompare(b.dia) || a.cliente.localeCompare(b.cliente));
     const porDia = {};
     visitas.forEach((x) => (porDia[x.dia] = (porDia[x.dia] || 0) + 1));

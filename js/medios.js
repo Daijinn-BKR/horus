@@ -5,6 +5,10 @@ import { sb, esc, aviso, msgError } from "./nucleo.js";
 export const MAX_VIDEO = 50 * 1024 * 1024; // 50 MB, límite del plan gratis
 const TIPOS_VIDEO = { mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm",
   "3gp": "video/3gpp", mkv: "video/x-matroska", avi: "video/x-msvideo" };
+// Audios (observaciones internas de servicios): los que graba el navegador (webm, ogg, mp4) y los de los celulares
+const TIPOS_AUDIO = { webm: "audio/webm", weba: "audio/webm", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg",
+  m4a: "audio/mp4", mp3: "audio/mpeg", aac: "audio/aac", wav: "audio/wav", amr: "audio/amr" };
+const AUDIO_OK = [...new Set([...Object.values(TIPOS_AUDIO), "audio/x-m4a", "audio/x-wav", "audio/3gpp"])];
 const TIPOS_FOTO = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp",
   gif: "image/gif", heic: "image/heic", heif: "image/heif" };
 
@@ -49,7 +53,14 @@ async function aH264(file) {
 const tipoValido = (lista, t) => (Object.values(lista).includes(t) ? t : null);
 async function preparar(file, tipo) {
   const ext = (file.name.includes(".") ? file.name.split(".").pop() : "").toLowerCase();
-  tipo ||= file.type.startsWith("video/") || TIPOS_VIDEO[ext] ? "video" : "foto";
+  tipo ||= file.type.startsWith("audio/") ? "audio" : file.type.startsWith("video/") || TIPOS_VIDEO[ext] ? "video" : "foto";
+  if (tipo === "audio") {
+    const base = file.type.split(";")[0]; // el navegador lo entrega como "audio/webm;codecs=opus"
+    const contentType = AUDIO_OK.includes(base) ? base : TIPOS_AUDIO[ext];
+    if (!contentType) throw new Error(`“${file.name}” no es un audio.`);
+    if (file.size > MAX_VIDEO) throw new Error(`“${file.name}” pesa más de 50 MB.`);
+    return { tipo, blob: file, ext: ext || "webm", contentType };
+  }
   if (tipo === "video") {
     const contentType = tipoValido(TIPOS_VIDEO, file.type) || TIPOS_VIDEO[ext];
     if (!contentType) throw new Error(`“${file.name}” no es un video.`);
@@ -89,15 +100,16 @@ export async function subirMedios({ bucket, carpeta, files, tipo, registrar }) {
   return ok;
 }
 
-// Pinta las fotos en cf y los videos en cv. items: [{ ruta, tipo, ... }].
+// Pinta las fotos en cf, los videos en cv y los audios en ca (los que no se pasen, no se pintan). items: [{ ruta, tipo, ... }].
 // puedeQuitar(x) muestra la ✕; alQuitar(x) se llama al tocarla.
-export async function pintarMedios({ bucket, items, cf, cv, alt, vacioFotos = "", vacioVideos = "", puedeQuitar, alQuitar }) {
+export async function pintarMedios({ bucket, items, cf, cv, ca, alt = "", vacioFotos = "", vacioVideos = "", vacioAudios = "", puedeQuitar, alQuitar }) {
   const firmadas = {};
   if (items.length) {
     const { data, error } = await sb.storage.from(bucket).createSignedUrls(items.map((x) => x.ruta), 3600);
     if (!error) data.forEach((d) => { if (d.signedUrl) firmadas[d.path] = d.signedUrl; });
   }
-  if (!cf.isConnected) return; // el usuario cambió de pantalla
+  const cajas = [cf, cv, ca].filter(Boolean);
+  if (!cajas.some((c) => c.isConnected)) return; // el usuario cambió de pantalla
   const url = (x) => esc(firmadas[x.ruta] || "");
   const quitar = (x, i) => (puedeQuitar(x)
     ? `<button type="button" class="quitar" data-i="${i}" aria-label="Borrar ${x.tipo}">✕</button>` : "");
@@ -105,16 +117,17 @@ export async function pintarMedios({ bucket, items, cf, cv, alt, vacioFotos = ""
     const l = items.map((x, i) => [x, i]).filter(([x]) => x.tipo === tipo);
     return l.length ? l.map(([x, i]) => fn(x, i)).join("") : vacio ? `<p class="muted small" style="grid-column:1/-1;margin:0">${esc(vacio)}</p>` : "";
   };
-  cf.innerHTML = html("foto", (x, i) => `<figure><a href="${url(x) || "#"}" target="_blank" rel="noopener">
+  if (cf) cf.innerHTML = html("foto", (x, i) => `<figure><a href="${url(x) || "#"}" target="_blank" rel="noopener">
     <img loading="lazy" src="${url(x)}" alt="${esc(alt)}"></a>${quitar(x, i)}</figure>`, vacioFotos);
-  cv.innerHTML = html("video", (x, i) => `<figure><video controls preload="metadata" playsinline src="${url(x)}"></video>${quitar(x, i)}</figure>`, vacioVideos);
-  for (const b of [...cf.querySelectorAll(".quitar"), ...cv.querySelectorAll(".quitar")]) b.onclick = () => alQuitar(items[+b.dataset.i]);
+  if (cv) cv.innerHTML = html("video", (x, i) => `<figure><video controls preload="metadata" playsinline src="${url(x)}"></video>${quitar(x, i)}</figure>`, vacioVideos);
+  if (ca) ca.innerHTML = html("audio", (x, i) => `<div class="audio-item"><audio controls preload="metadata" src="${url(x)}"></audio>${quitar(x, i)}</div>`, vacioAudios);
+  for (const b of cajas.flatMap((c) => [...c.querySelectorAll(".quitar")])) b.onclick = () => alQuitar(items[+b.dataset.i]);
 }
 
 // Borra el archivo y después su fila (el permiso del archivo se revisa contra la fila, por eso va primero).
 // borrarFila() debe devolver las filas borradas (.delete()...select("id")): si no borró ninguna, no había permiso.
 export async function borrarMedio(bucket, x, borrarFila) {
-  if (!confirm(x.tipo === "video" ? "¿Borrar este video?" : "¿Borrar esta foto?")) return false;
+  if (!confirm({ video: "¿Borrar este video?", audio: "¿Borrar este audio?" }[x.tipo] || "¿Borrar esta foto?")) return false;
   const st = await sb.storage.from(bucket).remove([x.ruta]);
   if (st.error) { aviso(msgError(st.error), true); return false; }
   const { data, error } = await borrarFila();

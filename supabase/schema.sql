@@ -527,11 +527,11 @@ language sql stable security definer set search_path = public as $$
    where cliente_ve(e.cliente_id, 'equipos') order by e.creado_en desc;
 $$;
 
--- Servicios del cliente con sesión
+-- Servicios del cliente con sesión (las observaciones son internas: al cliente le llegan vacías)
 create or replace function mis_servicios()
 returns table (id uuid, fecha date, tipos text[], otros_detalle text, observaciones text, personal text[])
 language sql stable security definer set search_path = public as $$
-  select s.id, s.fecha, s.tipos, s.otros_detalle, s.observaciones,
+  select s.id, s.fecha, s.tipos, s.otros_detalle, null::text,
          array(select p.nombre from servicio_personal sp join personal p on p.id = sp.personal_id
                 where sp.servicio_id = s.id order by p.nombre)
     from servicios s
@@ -642,7 +642,9 @@ begin
   return exists (select 1 from fotos_equipo where ruta = p_ruta)
       or exists (select 1 from videos_equipo where ruta = p_ruta)
       or exists (select 1 from ot_archivos where ruta = p_ruta)
-      or exists (select 1 from servicios where foto = p_ruta or foto_obs = p_ruta);
+      or exists (select 1 from servicios where foto = p_ruta or foto_obs = p_ruta)
+      or exists (select 1 from servicio_archivos where ruta = p_ruta)
+      or exists (select 1 from sanitizacion_fotos where ruta = p_ruta);
 end $$;
 -- Bucket privado; 50 MB por archivo. Ruta: <empresa>/<equipo>/<archivo>
 insert into storage.buckets (id, name, public, file_size_limit)
@@ -1280,6 +1282,11 @@ create table if not exists sanitizaciones (
   check (estanques_pendientes between 0 and estanques)
 );
 create index if not exists san_empresa_idx on sanitizaciones (empresa_id, estado, fecha_programada);
+alter table sanitizaciones add column if not exists csi text;            -- 5 números; obligatorio para finalizar
+alter table sanitizaciones add column if not exists observaciones text;
+alter table sanitizaciones add column if not exists medidas text;        -- medidas del estanque, por escrito (o fotos)
+alter table sanitizaciones drop constraint if exists sanitizaciones_csi_valido;
+alter table sanitizaciones add constraint sanitizaciones_csi_valido check (csi is null or csi ~ '^[0-9]{5}$');
 
 drop trigger if exists marcar_actualizado on sanitizaciones;
 create trigger marcar_actualizado before update on sanitizaciones
@@ -1307,6 +1314,9 @@ begin
       raise exception 'Cambio de estado no permitido: % → %', old.estado, new.estado;
     end if;
     if new.estado = 'Coordinado' then new.estanques_pendientes := coalesce(new.estanques_pendientes, new.estanques); end if;
+    if new.estado = 'Finalizado' and coalesce(new.csi, '') !~ '^[0-9]{5}$' then
+      raise exception 'Para finalizar escribe el CSI (5 números)';
+    end if;
   end if;
   return new;
 end $$;
@@ -1402,10 +1412,13 @@ on conflict (id) do nothing;
 drop policy if exists "horus_srv_leer"   on storage.objects;
 drop policy if exists "horus_srv_subir"  on storage.objects;
 drop policy if exists "horus_srv_borrar" on storage.objects;
+-- Las fotos de sanitización van en <empresa>/san/<sanitización>/: solo el supervisor (jefe) o admin
 create policy "horus_srv_leer"   on storage.objects for select to authenticated
-  using (bucket_id = 'servicios' and es_staff((storage.foldername(name))[1]));
+  using (bucket_id = 'servicios' and es_staff((storage.foldername(name))[1])
+         and ((storage.foldername(name))[2] is distinct from 'san' or es_jefe((storage.foldername(name))[1])));
 create policy "horus_srv_subir"  on storage.objects for insert to authenticated
-  with check (bucket_id = 'servicios' and es_staff((storage.foldername(name))[1]));
+  with check (bucket_id = 'servicios' and es_staff((storage.foldername(name))[1])
+              and ((storage.foldername(name))[2] is distinct from 'san' or es_jefe((storage.foldername(name))[1])));
 create policy "horus_srv_borrar" on storage.objects for delete to authenticated
   using (bucket_id = 'servicios' and (es_admin() or (owner_id = auth.uid()::text and not ruta_registrada(name))));
 
@@ -1583,13 +1596,16 @@ begin
   if coalesce(cardinality(p_personal), 0) = 0 then raise exception 'Selecciona al menos una persona'; end if;
   if v_id is null then
     insert into servicios (empresa_id, cliente_id, fecha, tipos, otros_detalle, observaciones, iv, visitas, visita, serie_id,
-                           sanitizacion_id, estanques, csi)
+                           sanitizacion_id, estanques, csi, pegajosas_agregadas, pegajosas_quitadas, proxima_fecha)
     values (p_datos->>'empresa_id', (p_datos->>'cliente_id')::uuid, (p_datos->>'fecha')::date, v_tipos,
             nullif(trim(coalesce(p_datos->>'otros_detalle', '')), ''), nullif(trim(coalesce(p_datos->>'observaciones', '')), ''),
             nullif(trim(coalesce(p_datos->>'iv', '')), ''), coalesce((p_datos->>'visitas')::int, 1),
             coalesce((p_datos->>'visita')::int, 1), nullif(p_datos->>'serie_id', '')::uuid,
             nullif(p_datos->>'sanitizacion_id', '')::uuid, nullif(p_datos->>'estanques', '')::int,
-            nullif(trim(coalesce(p_datos->>'csi', '')), ''))
+            nullif(trim(coalesce(p_datos->>'csi', '')), ''),
+            coalesce(nullif(p_datos->>'pegajosas_agregadas', '')::int, 0), coalesce(nullif(p_datos->>'pegajosas_quitadas', '')::int, 0),
+            case when coalesce((p_datos->>'visita')::int, 1) < coalesce((p_datos->>'visitas')::int, 1)
+                 then dia_habil(nullif(p_datos->>'proxima_fecha', '')::date) end)
     returning id into v_id;
   else
     update servicios set
@@ -1598,7 +1614,11 @@ begin
       observaciones = nullif(trim(coalesce(p_datos->>'observaciones', '')), ''),
       iv = nullif(trim(coalesce(p_datos->>'iv', '')), ''), visitas = coalesce((p_datos->>'visitas')::int, visitas),
       sanitizacion_id = nullif(p_datos->>'sanitizacion_id', '')::uuid, estanques = nullif(p_datos->>'estanques', '')::int,
-      csi = nullif(trim(coalesce(p_datos->>'csi', '')), '')
+      csi = nullif(trim(coalesce(p_datos->>'csi', '')), ''),
+      pegajosas_agregadas = coalesce(nullif(p_datos->>'pegajosas_agregadas', '')::int, pegajosas_agregadas),
+      pegajosas_quitadas = coalesce(nullif(p_datos->>'pegajosas_quitadas', '')::int, pegajosas_quitadas),
+      proxima_fecha = case when visita < coalesce((p_datos->>'visitas')::int, visitas)
+                           then dia_habil(nullif(p_datos->>'proxima_fecha', '')::date) end
     where id = v_id;
     if not found then raise exception 'No se encontró el servicio'; end if;
     delete from servicio_personal where servicio_id = v_id and personal_id <> all(p_personal);
@@ -1831,15 +1851,20 @@ create policy "planes_crear"  on planes_visita for insert to authenticated with 
 create policy "planes_editar" on planes_visita for update to authenticated using (es_jefe(empresa_id)) with check (es_jefe(empresa_id));
 create policy "planes_borrar" on planes_visita for delete to authenticated using (es_admin());
 
+-- Las visitas programadas son de lunes a viernes: si cae sábado pasa al viernes, si cae domingo al lunes
+create or replace function dia_habil(d date) returns date language sql immutable as $$
+  select case extract(isodow from d) when 6 then d - 1 when 7 then d + 1 else d end;
+$$;
+
 -- Planes con su última visita y la próxima (respeta los permisos de quien consulta)
 create or replace function proximas_visitas(p_empresa text)
 returns table (id uuid, cliente_id uuid, cliente text, tipo text, cada integer, unidad text, inicio date, notas text,
                activo boolean, ultima date, proxima date)
 language sql stable set search_path = public as $$
   select p.id, p.cliente_id, c.nombre, p.tipo, p.cada, p.unidad, p.inicio, p.notas, p.activo, u.ultima,
-         greatest((u.ultima + case p.unidad when 'dias' then make_interval(days => p.cada)
-                                            when 'semanas' then make_interval(weeks => p.cada)
-                                            else make_interval(months => p.cada) end)::date, p.inicio)
+         dia_habil(greatest((u.ultima + case p.unidad when 'dias' then make_interval(days => p.cada)
+                                                      when 'semanas' then make_interval(weeks => p.cada)
+                                                      else make_interval(months => p.cada) end)::date, p.inicio))
     from planes_visita p
     join clientes c on c.id = p.cliente_id
     left join lateral (select max(s.fecha) as ultima from servicios s
@@ -1952,5 +1977,97 @@ begin
 end $$;
 revoke execute on function recordatorio_hecho(text) from anon, public;
 grant  execute on function recordatorio_hecho(text) to authenticated;
+
+-- =====================================================================
+--  Servicios (Lafken): pegajosas, fecha de la próxima visita, observaciones internas con audio y videos.
+--  SEAP ya no se ofrece en la app; sus columnas y funciones quedan para los servicios SEAP ya registrados.
+-- =====================================================================
+-- Pegajosas de cada visita. El total del cliente = todas las agregadas menos todas las quitadas.
+alter table servicios add column if not exists pegajosas_agregadas integer not null default 0 check (pegajosas_agregadas >= 0);
+alter table servicios add column if not exists pegajosas_quitadas  integer not null default 0 check (pegajosas_quitadas >= 0);
+-- Fecha de la siguiente visita del mismo servicio (cuando faltan visitas). srv_guardar la deja en día hábil.
+alter table servicios add column if not exists proxima_fecha date;
+
+-- Total de pegajosas por cliente (respeta los permisos de quien consulta)
+create or replace function pegajosas_por_cliente(p_empresa text) returns table (cliente_id uuid, total bigint)
+language sql stable set search_path = public as $$
+  select s.cliente_id, sum(s.pegajosas_agregadas - s.pegajosas_quitadas) from servicios s
+   where s.empresa_id = p_empresa
+   group by s.cliente_id having sum(s.pegajosas_agregadas + s.pegajosas_quitadas) > 0;
+$$;
+revoke execute on function pegajosas_por_cliente(text) from anon, public;
+grant  execute on function pegajosas_por_cliente(text) to authenticated;
+
+-- Siguientes visitas ya programadas (para el calendario y la campanita): faltan visitas y la siguiente no se registra aún
+create or replace function visitas_siguientes(p_empresa text)
+returns table (servicio_id uuid, cliente_id uuid, cliente text, tipos text[], otros_detalle text,
+               visita integer, visitas integer, proxima date)
+language sql stable set search_path = public as $$
+  select s.id, s.cliente_id, c.nombre, s.tipos, s.otros_detalle, s.visita + 1, s.visitas, s.proxima_fecha
+    from servicios s join clientes c on c.id = s.cliente_id
+   where s.empresa_id = p_empresa and s.proxima_fecha is not null and s.visita < s.visitas
+     and not exists (select 1 from servicios n
+                      where coalesce(n.serie_id, n.id) = coalesce(s.serie_id, s.id) and n.visita = s.visita + 1)
+   order by s.proxima_fecha;
+$$;
+revoke execute on function visitas_siguientes(text) from anon, public;
+grant  execute on function visitas_siguientes(text) to authenticated;
+
+-- Videos y audios (observaciones internas) de cada servicio. Ruta: <empresa>/<servicio>/<archivo> en el bucket "servicios"
+create table if not exists servicio_archivos (
+  id           uuid primary key default gen_random_uuid(),
+  servicio_id  uuid not null references servicios(id) on delete cascade,
+  ruta         text not null unique,
+  tipo         text not null check (tipo in ('video','audio')),
+  subido_por   uuid default auth.uid() references perfiles(id) on delete set null,
+  creado_en    timestamptz not null default now()
+);
+create index if not exists servicio_archivos_idx on servicio_archivos (servicio_id, creado_en);
+drop trigger if exists fijar_autor on servicio_archivos;
+create trigger fijar_autor before insert or update on servicio_archivos for each row execute function fijar_autor('subido_por', '');
+call horus_auditar(array['servicio_archivos']);
+call horus_preparar_rls(array['servicio_archivos']);
+create policy "sa_ver"    on servicio_archivos for select to authenticated
+  using (exists (select 1 from servicios s where s.id = servicio_id));
+-- Solo archivos guardados en la carpeta de ese servicio
+create policy "sa_crear"  on servicio_archivos for insert to authenticated
+  with check (exists (select 1 from servicios s where s.id = servicio_id and es_staff(s.empresa_id)
+                       and split_part(ruta, '/', 1) = s.empresa_id and split_part(ruta, '/', 2) = s.id::text));
+create policy "sa_borrar" on servicio_archivos for delete to authenticated using (es_admin());
+
+-- El bucket "servicios" ahora también guarda videos (50 MB como los equipos) y audios
+update storage.buckets set file_size_limit = 52428800,
+  allowed_mime_types = array['image/jpeg','image/png','image/webp','image/gif','image/heic','image/heif',
+    'video/mp4','video/quicktime','video/webm','video/3gpp','video/x-matroska','video/x-msvideo',
+    'audio/webm','audio/ogg','audio/mp4','audio/x-m4a','audio/mpeg','audio/aac','audio/wav','audio/x-wav','audio/3gpp','audio/amr']
+ where id = 'servicios';
+
+-- =====================================================================
+--  Sanitización: fotos de las medidas del estanque, de antes (en coordinación) y de después (finalizada).
+--  Ruta: <empresa>/san/<sanitización>/<archivo> en el bucket "servicios". Solo supervisor (jefe) y admin.
+-- =====================================================================
+create table if not exists sanitizacion_fotos (
+  id               uuid primary key default gen_random_uuid(),
+  sanitizacion_id  uuid not null references sanitizaciones(id) on delete cascade,
+  ruta             text not null unique,
+  etapa            text not null check (etapa in ('medidas','antes','despues')),
+  subido_por       uuid default auth.uid() references perfiles(id) on delete set null,
+  creado_en        timestamptz not null default now()
+);
+create index if not exists sanitizacion_fotos_idx on sanitizacion_fotos (sanitizacion_id, creado_en);
+drop trigger if exists fijar_autor on sanitizacion_fotos;
+create trigger fijar_autor before insert or update on sanitizacion_fotos for each row execute function fijar_autor('subido_por', '');
+call horus_auditar(array['sanitizacion_fotos']);
+call horus_preparar_rls(array['sanitizacion_fotos']);
+create policy "sf_ver"    on sanitizacion_fotos for select to authenticated
+  using (exists (select 1 from sanitizaciones s where s.id = sanitizacion_id));
+-- Antes: mientras está coordinada. Después: ya finalizada. Medidas: siempre. (El admin, siempre.)
+create policy "sf_crear"  on sanitizacion_fotos for insert to authenticated
+  with check (exists (select 1 from sanitizaciones s where s.id = sanitizacion_id and es_jefe(s.empresa_id)
+                       and split_part(ruta, '/', 1) = s.empresa_id and split_part(ruta, '/', 2) = 'san'
+                       and split_part(ruta, '/', 3) = s.id::text
+                       and (etapa = 'medidas' or es_admin() or (etapa = 'antes' and s.estado = 'Coordinado')
+                            or (etapa = 'despues' and s.estado = 'Finalizado'))));
+create policy "sf_borrar" on sanitizacion_fotos for delete to authenticated using (es_admin());
 
 notify pgrst, 'reload schema';

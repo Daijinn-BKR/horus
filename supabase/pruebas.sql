@@ -364,7 +364,7 @@ do $$ declare p date; begin
   values ('lafken', '00000000-0000-0000-0000-0000000000c3', 'Desinfección', 15, 'dias', '2026-01-01');
   insert into servicios (empresa_id, cliente_id, fecha, tipos) values ('lafken', '00000000-0000-0000-0000-0000000000c3', '2026-02-20', '{Desinfección}');
   p := (select proxima from proximas_visitas('lafken') where tipo = 'Desinfección');
-  if p <> '2026-03-07' then raise exception 'FALLA: cada 15 días desde 20-feb debió dar 2026-03-07, dio %', p; end if;
+  if p <> '2026-03-06' then raise exception 'FALLA: cada 15 días desde 20-feb cae sábado 7-mar: debió dar el viernes 2026-03-06, dio %', p; end if;
   raise notice 'OK: calendario calcula la próxima visita (meses y días)';
 end $$;
 reset role;
@@ -505,6 +505,131 @@ set local role authenticated;
 do $$ begin
   if exists (select 1 from storage.objects where bucket_id = 'avatares') then raise exception 'FALLA: un cliente ve fotos del personal'; end if;
   raise notice 'OK: las fotos de perfil no las ven los clientes';
+end $$;
+reset role;
+
+-- ---------- Servicios: día hábil, próxima visita, pegajosas, observaciones internas, audios y videos ----------
+insert into auth.users (id, email) values
+  ('00000000-0000-0000-0000-00000000001a', 'supervisor@prueba.cl'),
+  ('00000000-0000-0000-0000-00000000001b', 'operario.lafken@prueba.cl');
+update perfiles set rol = 'jefe', empresa_id = 'lafken' where id = '00000000-0000-0000-0000-00000000001a';
+update perfiles set rol = 'operario', empresa_id = 'lafken' where id = '00000000-0000-0000-0000-00000000001b';
+do $$ begin
+  if dia_habil('2026-03-07') <> '2026-03-06' or dia_habil('2026-03-08') <> '2026-03-09' or dia_habil('2026-03-04') <> '2026-03-04' then
+    raise exception 'FALLA: dia_habil no pasa el sábado al viernes y el domingo al lunes';
+  end if;
+  raise notice 'OK: día hábil';
+end $$;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000001b', true);
+set local role authenticated;
+do $$ declare v uuid; v2 uuid; t bigint; ok boolean := false; begin
+  v := srv_guardar(null, '{"empresa_id":"lafken","cliente_id":"00000000-0000-0000-0000-0000000000c3","fecha":"2026-04-01",
+                          "tipos":["Desinfección"],"iv":"7777","visitas":2,"pegajosas_agregadas":20,
+                          "proxima_fecha":"2026-04-11","observaciones":"nota interna"}',
+                   array['00000000-0000-0000-0000-0000000000e1']::uuid[]);
+  if (select proxima_fecha from servicios where id = v) <> '2026-04-10' then
+    raise exception 'FALLA: la próxima visita en sábado no pasó al viernes'; end if;
+  if (select proxima from visitas_siguientes('lafken') where servicio_id = v and visita = 2) is distinct from '2026-04-10' then
+    raise exception 'FALLA: la segunda visita no aparece en visitas_siguientes'; end if;
+  v2 := srv_guardar(null, '{"empresa_id":"lafken","cliente_id":"00000000-0000-0000-0000-0000000000c3","fecha":"2026-04-10",
+                           "tipos":["Desinfección"],"iv":"7778","visita":2,"visitas":2,"csi":"12345",
+                           "pegajosas_agregadas":5,"pegajosas_quitadas":10,"proxima_fecha":"2026-05-01"}'::jsonb
+                          || jsonb_build_object('serie_id', v),
+                    array['00000000-0000-0000-0000-0000000000e1']::uuid[]);
+  if exists (select 1 from visitas_siguientes('lafken') where servicio_id = v) then
+    raise exception 'FALLA: la visita ya registrada sigue como pendiente'; end if;
+  if (select proxima_fecha from servicios where id = v2) is not null then
+    raise exception 'FALLA: la última visita guardó una próxima visita'; end if;
+  t := (select total from pegajosas_por_cliente('lafken') where cliente_id = '00000000-0000-0000-0000-0000000000c3');
+  if t <> 15 then raise exception 'FALLA: pegajosas del cliente % (esperado 20 + 5 - 10 = 15)', t; end if;
+  -- Audios y videos: solo en la carpeta de su servicio
+  insert into servicio_archivos (servicio_id, ruta, tipo) values (v, 'lafken/' || v || '/a.webm', 'audio');
+  begin
+    insert into servicio_archivos (servicio_id, ruta, tipo) values (v, 'lafken/otra-carpeta/b.webm', 'audio');
+  exception when others then ok := true;
+  end;
+  if not ok then raise exception 'FALLA: se registró un audio fuera de la carpeta del servicio'; end if;
+  if not ruta_registrada('lafken/' || v || '/a.webm') then raise exception 'FALLA: el audio no queda protegido'; end if;
+  raise notice 'OK: próxima visita en día hábil, pegajosas por cliente y audios del servicio';
+end $$;
+reset role;
+-- Otra empresa no registra archivos en servicios de Lafken
+select set_config('horus.prueba_srv', (select id::text from servicios where iv = '7777' and pegajosas_agregadas = 20), true);
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);  -- operario de Omega
+set local role authenticated;
+do $$ declare ok boolean := false; v uuid := current_setting('horus.prueba_srv')::uuid; begin
+  begin
+    insert into servicio_archivos (servicio_id, ruta, tipo) values (v, 'lafken/' || v || '/c.mp4', 'video');
+  exception when others then ok := true;
+  end;
+  if not ok then raise exception 'FALLA: un operario de Omega agregó un video a un servicio de Lafken'; end if;
+  raise notice 'OK: los archivos de un servicio solo los agrega su empresa';
+end $$;
+reset role;
+-- El cliente no ve las observaciones internas
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+insert into servicios (empresa_id, cliente_id, fecha, tipos, observaciones)
+values ('omega', '00000000-0000-0000-0000-0000000000c1', '2026-04-02', '{Mantención}', 'solo para el personal');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000d', true);  -- cliente
+set local role authenticated;
+do $$ begin
+  if not exists (select 1 from mis_servicios()) then raise exception 'FALLA: el cliente no ve su servicio'; end if;
+  if exists (select 1 from mis_servicios() where observaciones is not null) then
+    raise exception 'FALLA: el cliente ve las observaciones internas'; end if;
+  raise notice 'OK: el cliente no ve las observaciones internas';
+end $$;
+reset role;
+
+-- ---------- Sanitización: CSI para finalizar y fotos de medidas, antes y después ----------
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000001a', true);  -- supervisor de Lafken
+set local role authenticated;
+do $$ declare sid uuid := '00000000-0000-0000-0000-0000000000a2'; ok boolean := false; begin
+  insert into sanitizaciones (id, empresa_id, cliente_id, lugar, estanques, medidas)
+  values (sid, 'lafken', '00000000-0000-0000-0000-0000000000c3', 'Bodega', 2, '3 x 2 x 1,5 m');
+  insert into sanitizacion_fotos (sanitizacion_id, ruta, etapa) values (sid, 'lafken/san/' || sid || '/m.jpg', 'medidas');
+  begin
+    insert into sanitizacion_fotos (sanitizacion_id, ruta, etapa) values (sid, 'lafken/san/' || sid || '/a.jpg', 'antes');
+  exception when others then ok := true;
+  end;
+  if not ok then raise exception 'FALLA: se subió una foto de antes sin estar coordinada'; end if;
+  update sanitizaciones set estado = 'Coordinado' where sanitizaciones.id = sid;
+  insert into sanitizacion_fotos (sanitizacion_id, ruta, etapa) values (sid, 'lafken/san/' || sid || '/a.jpg', 'antes');
+  ok := false;
+  begin
+    update sanitizaciones set estado = 'Finalizado' where sanitizaciones.id = sid;
+  exception when others then ok := sqlerrm like 'Para finalizar escribe el CSI%';
+  end;
+  if not ok then raise exception 'FALLA: se finalizó una sanitización sin CSI'; end if;
+  update sanitizaciones set estado = 'Finalizado', csi = '54321' where sanitizaciones.id = sid;
+  insert into sanitizacion_fotos (sanitizacion_id, ruta, etapa) values (sid, 'lafken/san/' || sid || '/d.jpg', 'despues');
+  if (select count(*) from sanitizacion_fotos where sanitizacion_id = sid) <> 3 then
+    raise exception 'FALLA: no quedaron las 3 fotos de la sanitización'; end if;
+  raise notice 'OK: sanitización finaliza con CSI y guarda fotos de medidas, antes y después';
+end $$;
+reset role;
+insert into storage.buckets (id, name) values ('servicios', 'servicios') on conflict (id) do nothing;
+insert into storage.objects (bucket_id, name) values ('servicios', 'lafken/san/00000000-0000-0000-0000-0000000000a2/m.jpg');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000001b', true);  -- operario de Lafken
+set local role authenticated;
+do $$ declare ok boolean := false; begin
+  if exists (select 1 from sanitizacion_fotos) then raise exception 'FALLA: un operario ve las fotos de sanitización'; end if;
+  if exists (select 1 from storage.objects where name like 'lafken/san/%') then
+    raise exception 'FALLA: un operario ve los archivos de sanitización en el bucket'; end if;
+  begin
+    insert into sanitizacion_fotos (sanitizacion_id, ruta, etapa)
+    values ('00000000-0000-0000-0000-0000000000a2', 'lafken/san/00000000-0000-0000-0000-0000000000a2/x.jpg', 'medidas');
+  exception when others then ok := true;
+  end;
+  if not ok then raise exception 'FALLA: un operario subió una foto de sanitización'; end if;
+  raise notice 'OK: las fotos de sanitización son solo del supervisor y el admin';
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000001a', true);  -- supervisor
+set local role authenticated;
+do $$ begin
+  if not exists (select 1 from storage.objects where name like 'lafken/san/%') then
+    raise exception 'FALLA: el supervisor no ve los archivos de sanitización'; end if;
+  raise notice 'OK: el supervisor ve los archivos de sanitización';
 end $$;
 reset role;
 
