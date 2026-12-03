@@ -2070,4 +2070,21 @@ create policy "sf_crear"  on sanitizacion_fotos for insert to authenticated
                             or (etapa = 'despues' and s.estado = 'Finalizado'))));
 create policy "sf_borrar" on sanitizacion_fotos for delete to authenticated using (es_admin());
 
+-- =====================================================================
+--  Contacto del personal (teléfono y correo). Tabla aparte porque "personal" la lee todo el staff:
+--  esta solo la ve y la edita el administrador.
+-- =====================================================================
+create table if not exists personal_contacto (
+  personal_id  uuid primary key references personal(id) on delete cascade,
+  telefono     text check (telefono is null or length(telefono) <= 30),
+  correo       text check (correo is null or correo ~* '^[^@\s]+@[^@\s]+\.[^@\s]+$'),
+  actualizado_en timestamptz not null default now()
+);
+call horus_auditar(array['personal_contacto']);
+call horus_preparar_rls(array['personal_contacto']);
+create policy "pc_ver"    on personal_contacto for select to authenticated using (es_admin());
+create policy "pc_crear"  on personal_contacto for insert to authenticated with check (es_admin());
+create policy "pc_editar" on personal_contacto for update to authenticated using (es_admin()) with check (es_admin());
+create policy "pc_borrar" on personal_contacto for delete to authenticated using (es_admin());
+
 notify pgrst, 'reload schema';

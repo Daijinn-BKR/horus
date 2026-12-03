@@ -496,10 +496,12 @@ async function rutClientes() {
 }
 
 // ---------- Personal ----------
+const contactoTxt = (p) => [p.personal_contacto?.telefono, p.personal_contacto?.correo].filter(Boolean)
+  .map((x) => esc(x)).join(" · ");
 async function personal() {
   cargando();
   const [{ data, error }, perf] = await Promise.all([
-    sb.from("personal").select("*").eq("empresa_id", H.empresa.id).order("nombre"),
+    sb.from("personal").select("*, personal_contacto(telefono, correo)").eq("empresa_id", H.empresa.id).order("nombre"),
     sb.from("perfiles").select("id, email, nombre, rol, empresa_id").in("rol", ["admin", "jefe", "operario"]).order("email"),
   ]);
   if (error) return vista(`<p class="vacio">${esc(msgError(error))}</p>`);
@@ -513,14 +515,22 @@ async function personal() {
     <form class="panel acciones" id="form-p"><input id="p-nombre" placeholder="Nombre de la persona" style="flex:1;min-width:200px" required>
       <button class="primary" type="submit">Agregar</button></form>
     <p class="muted small">Desactivar oculta a la persona en los servicios nuevos sin perder el historial.
-      <b>Cuenta</b>: si la persona también entra a Horus, vincúlala con su usuario; al registrar un servicio aparecerá marcada automáticamente.</p>
+      <b>Cuenta</b>: si la persona también entra a Horus, vincúlala con su usuario; al registrar un servicio aparecerá marcada automáticamente.
+      <b>Contacto</b>: teléfono y correo; solo los ven los administradores.</p>
     <div class="lista">${data.map((p) => `
       <div class="tarjeta t-top" style="flex-wrap:wrap"><span>${esc(p.nombre)} ${p.activo ? "" : '<span class="chip">Inactivo</span>'}</span>
         <div class="acciones" style="margin:0">
           <select class="chico" data-cuenta="${p.id}" aria-label="Cuenta de ${esc(p.nombre)}" style="width:auto;min-height:34px;padding:4px 8px">${optCuentas(p)}</select>
           <button class="chico" data-ren="${p.id}">Renombrar</button>
           <button class="chico" data-tog="${p.id}">${p.activo ? "Desactivar" : "Activar"}</button>
-          <button class="chico peligro" data-del="${p.id}">Eliminar</button></div></div>`).join("") || `<p class="vacio">Aún no hay personal.</p>`}</div>`);
+          <button class="chico" data-con="${p.id}" aria-expanded="false">Contacto</button>
+          <button class="chico peligro" data-del="${p.id}">Eliminar</button></div>
+        ${contactoTxt(p) ? `<div class="muted small" style="flex-basis:100%">${contactoTxt(p)}</div>` : ""}
+        <form class="grid2" data-form-con="${p.id}" hidden style="flex-basis:100%;margin-top:8px" novalidate>
+          <div><label for="c-tel-${p.id}">Teléfono</label><input id="c-tel-${p.id}" type="tel" maxlength="30" autocomplete="off" value="${esc(p.personal_contacto?.telefono || "")}" placeholder="+56 9 1234 5678"></div>
+          <div><label for="c-mail-${p.id}">Correo</label><input id="c-mail-${p.id}" type="email" autocomplete="off" value="${esc(p.personal_contacto?.correo || "")}"></div>
+          <div class="acciones" style="margin:0"><button class="primary chico" type="submit">Guardar contacto</button></div>
+        </form></div>`).join("") || `<p class="vacio">Aún no hay personal.</p>`}</div>`);
   $("#form-p", v).onsubmit = async (ev) => {
     ev.preventDefault();
     const { error: e } = await sb.from("personal").insert({ empresa_id: H.empresa.id, nombre: $("#p-nombre").value.trim() });
@@ -528,6 +538,24 @@ async function personal() {
     personal();
   };
   const buscar = (id) => data.find((x) => x.id === id);
+  $$("[data-con]", v).forEach((b) => (b.onclick = () => {
+    const f = $(`[data-form-con="${b.dataset.con}"]`, v);
+    f.hidden = !f.hidden;
+    b.setAttribute("aria-expanded", String(!f.hidden));
+    if (!f.hidden) f.querySelector("input").focus();
+  }));
+  $$("[data-form-con]", v).forEach((f) => (f.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const pid = f.dataset.formCon, [tel, mail] = f.querySelectorAll("input");
+    const fila = { personal_id: pid, telefono: tel.value.trim() || null, correo: mail.value.trim() || null, actualizado_en: new Date().toISOString() };
+    if (fila.correo && !mail.checkValidity()) { mail.focus(); return aviso("El correo no es válido.", true); }
+    const { error: e } = fila.telefono || fila.correo
+      ? await sb.from("personal_contacto").upsert(fila)
+      : await sb.from("personal_contacto").delete().eq("personal_id", pid);
+    if (e) return aviso(msgError(e), true);
+    aviso("Contacto guardado.");
+    personal();
+  }));
   $$("[data-cuenta]", v).forEach((s) => (s.onchange = async () => {
     const { error: e } = await sb.from("personal").update({ usuario_id: s.value || null }).eq("id", s.dataset.cuenta);
     if (e) return aviso(e.code === "23505" ? "Esa cuenta ya está vinculada a otra persona." : msgError(e), true);
@@ -688,7 +716,7 @@ async function empresas() {
 // ---------- Historial de cambios ----------
 const TABLAS = {
   equipos: "Equipo", fotos_equipo: "Foto", videos_equipo: "Video", productos: "Producto", movimientos: "Movimiento",
-  servicios: "Servicio", servicio_personal: "Personal del servicio", clientes: "Cliente", personal: "Personal",
+  servicios: "Servicio", servicio_personal: "Personal del servicio", clientes: "Cliente", personal: "Personal", personal_contacto: "Contacto del personal",
   perfiles: "Usuario", dispositivos: "Módulo sala de bombas", empresas: "Empresa",
 };
 const ACCIONES = { INSERT: ["Creó", "ok"], UPDATE: ["Editó", "warn"], DELETE: ["Eliminó", "mal"] };

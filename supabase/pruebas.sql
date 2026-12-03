@@ -633,5 +633,31 @@ do $$ begin
 end $$;
 reset role;
 
+-- ---------- Contacto del personal: solo el admin ----------
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);  -- admin
+set local role authenticated;
+insert into personal_contacto (personal_id, telefono, correo) values ('00000000-0000-0000-0000-0000000000e1', '+56 9 1234 5678', 'ana@ejemplo.cl');
+reset role;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000001a', true);  -- jefe de Lafken
+set local role authenticated;
+do $$ declare ok boolean := false; begin
+  if exists (select 1 from personal_contacto) then raise exception 'FALLA: un jefe ve el contacto del personal'; end if;
+  begin
+    insert into personal_contacto (personal_id, telefono) values ('00000000-0000-0000-0000-0000000000e2', '123');
+  exception when others then ok := true;
+  end;
+  if not ok then raise exception 'FALLA: un jefe guardó contacto del personal'; end if;
+  raise notice 'OK: el contacto del personal es solo del admin';
+end $$;
+reset role;
+do $$ declare ok boolean := false; begin
+  begin
+    insert into personal_contacto (personal_id, correo) values ('00000000-0000-0000-0000-0000000000e3', 'no-es-correo');
+  exception when check_violation then ok := true;
+  end;
+  if not ok then raise exception 'FALLA: se guardó un correo inválido'; end if;
+  raise notice 'OK: el correo del personal se valida';
+end $$;
+
 rollback;
 \echo 'Todas las pruebas pasaron.'
