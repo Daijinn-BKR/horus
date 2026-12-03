@@ -2071,7 +2071,7 @@ create policy "sf_crear"  on sanitizacion_fotos for insert to authenticated
 create policy "sf_borrar" on sanitizacion_fotos for delete to authenticated using (es_admin());
 
 -- =====================================================================
---  Contacto del personal (teléfono y correo). Tabla aparte porque "personal" la lee todo el staff:
+--  Contacto del personal (teléfono, correo, RUT y dirección). Tabla aparte porque "personal" la lee todo el staff:
 --  esta solo la ve y la edita el administrador.
 -- =====================================================================
 create table if not exists personal_contacto (
@@ -2080,6 +2080,10 @@ create table if not exists personal_contacto (
   correo       text check (correo is null or correo ~* '^[^@\s]+@[^@\s]+\.[^@\s]+$'),
   actualizado_en timestamptz not null default now()
 );
+alter table personal_contacto add column if not exists rut text;
+alter table personal_contacto add column if not exists direccion text;
+alter table personal_contacto drop constraint if exists personal_contacto_rut_valido;
+alter table personal_contacto add constraint personal_contacto_rut_valido check (rut is null or rut_valido(rut));
 call horus_auditar(array['personal_contacto']);
 call horus_preparar_rls(array['personal_contacto']);
 create policy "pc_ver"    on personal_contacto for select to authenticated using (es_admin());

@@ -636,7 +636,8 @@ reset role;
 -- ---------- Contacto del personal: solo el admin ----------
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);  -- admin
 set local role authenticated;
-insert into personal_contacto (personal_id, telefono, correo) values ('00000000-0000-0000-0000-0000000000e1', '+56 9 1234 5678', 'ana@ejemplo.cl');
+insert into personal_contacto (personal_id, telefono, correo, rut, direccion)
+values ('00000000-0000-0000-0000-0000000000e1', '+56 9 1234 5678', 'ana@ejemplo.cl', '12.345.678-5', 'Calle 123, Puerto Montt');
 reset role;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000001a', true);  -- jefe de Lafken
 set local role authenticated;
@@ -656,7 +657,13 @@ do $$ declare ok boolean := false; begin
   exception when check_violation then ok := true;
   end;
   if not ok then raise exception 'FALLA: se guardó un correo inválido'; end if;
-  raise notice 'OK: el correo del personal se valida';
+  ok := false;
+  begin
+    insert into personal_contacto (personal_id, rut) values ('00000000-0000-0000-0000-0000000000e3', '12.345.678-9');
+  exception when check_violation then ok := true;
+  end;
+  if not ok then raise exception 'FALLA: se guardó un RUT inválido en el contacto del personal'; end if;
+  raise notice 'OK: el correo y el RUT del personal se validan';
 end $$;
 
 rollback;

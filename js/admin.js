@@ -496,12 +496,12 @@ async function rutClientes() {
 }
 
 // ---------- Personal ----------
-const contactoTxt = (p) => [p.personal_contacto?.telefono, p.personal_contacto?.correo].filter(Boolean)
+const contactoTxt = (p) => ["rut", "telefono", "correo", "direccion"].map((k) => p.personal_contacto?.[k]).filter(Boolean)
   .map((x) => esc(x)).join(" · ");
 async function personal() {
   cargando();
   const [{ data, error }, perf] = await Promise.all([
-    sb.from("personal").select("*, personal_contacto(telefono, correo)").eq("empresa_id", H.empresa.id).order("nombre"),
+    sb.from("personal").select("*, personal_contacto(telefono, correo, rut, direccion)").eq("empresa_id", H.empresa.id).order("nombre"),
     sb.from("perfiles").select("id, email, nombre, rol, empresa_id").in("rol", ["admin", "jefe", "operario"]).order("email"),
   ]);
   if (error) return vista(`<p class="vacio">${esc(msgError(error))}</p>`);
@@ -516,7 +516,7 @@ async function personal() {
       <button class="primary" type="submit">Agregar</button></form>
     <p class="muted small">Desactivar oculta a la persona en los servicios nuevos sin perder el historial.
       <b>Cuenta</b>: si la persona también entra a Horus, vincúlala con su usuario; al registrar un servicio aparecerá marcada automáticamente.
-      <b>Contacto</b>: teléfono y correo; solo los ven los administradores.</p>
+      <b>Contacto</b>: RUT, teléfono, correo y dirección; solo los ven los administradores.</p>
     <div class="lista">${data.map((p) => `
       <div class="tarjeta t-top" style="flex-wrap:wrap"><span>${esc(p.nombre)} ${p.activo ? "" : '<span class="chip">Inactivo</span>'}</span>
         <div class="acciones" style="margin:0">
@@ -527,8 +527,10 @@ async function personal() {
           <button class="chico peligro" data-del="${p.id}">Eliminar</button></div>
         ${contactoTxt(p) ? `<div class="muted small" style="flex-basis:100%">${contactoTxt(p)}</div>` : ""}
         <form class="grid2" data-form-con="${p.id}" hidden style="flex-basis:100%;margin-top:8px" novalidate>
-          <div><label for="c-tel-${p.id}">Teléfono</label><input id="c-tel-${p.id}" type="tel" maxlength="30" autocomplete="off" value="${esc(p.personal_contacto?.telefono || "")}" placeholder="+56 9 1234 5678"></div>
-          <div><label for="c-mail-${p.id}">Correo</label><input id="c-mail-${p.id}" type="email" autocomplete="off" value="${esc(p.personal_contacto?.correo || "")}"></div>
+          <div><label for="c-rut-${p.id}">RUT</label><input id="c-rut-${p.id}" data-c="rut" autocomplete="off" value="${esc(p.personal_contacto?.rut || "")}" placeholder="12.345.678-9"></div>
+          <div><label for="c-dir-${p.id}">Dirección</label><input id="c-dir-${p.id}" data-c="direccion" maxlength="200" autocomplete="off" value="${esc(p.personal_contacto?.direccion || "")}"></div>
+          <div><label for="c-tel-${p.id}">Teléfono</label><input id="c-tel-${p.id}" data-c="telefono" type="tel" maxlength="30" autocomplete="off" value="${esc(p.personal_contacto?.telefono || "")}" placeholder="+56 9 1234 5678"></div>
+          <div><label for="c-mail-${p.id}">Correo</label><input id="c-mail-${p.id}" data-c="correo" type="email" autocomplete="off" value="${esc(p.personal_contacto?.correo || "")}"></div>
           <div class="acciones" style="margin:0"><button class="primary chico" type="submit">Guardar contacto</button></div>
         </form></div>`).join("") || `<p class="vacio">Aún no hay personal.</p>`}</div>`);
   $("#form-p", v).onsubmit = async (ev) => {
@@ -546,10 +548,15 @@ async function personal() {
   }));
   $$("[data-form-con]", v).forEach((f) => (f.onsubmit = async (ev) => {
     ev.preventDefault();
-    const pid = f.dataset.formCon, [tel, mail] = f.querySelectorAll("input");
-    const fila = { personal_id: pid, telefono: tel.value.trim() || null, correo: mail.value.trim() || null, actualizado_en: new Date().toISOString() };
-    if (fila.correo && !mail.checkValidity()) { mail.focus(); return aviso("El correo no es válido.", true); }
-    const { error: e } = fila.telefono || fila.correo
+    const pid = f.dataset.formCon, campo = (k) => f.querySelector(`[data-c="${k}"]`);
+    const fila = { personal_id: pid, actualizado_en: new Date().toISOString() };
+    for (const k of ["rut", "direccion", "telefono", "correo"]) fila[k] = campo(k).value.trim() || null;
+    if (fila.rut) {
+      fila.rut = normalizarRut(fila.rut);
+      if (!fila.rut) { campo("rut").focus(); return aviso("RUT inválido: revisa el número y el dígito verificador.", true); }
+    }
+    if (fila.correo && !campo("correo").checkValidity()) { campo("correo").focus(); return aviso("El correo no es válido.", true); }
+    const { error: e } = fila.rut || fila.direccion || fila.telefono || fila.correo
       ? await sb.from("personal_contacto").upsert(fila)
       : await sb.from("personal_contacto").delete().eq("personal_id", pid);
     if (e) return aviso(msgError(e), true);
