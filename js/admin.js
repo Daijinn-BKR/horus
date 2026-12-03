@@ -523,16 +523,20 @@ async function personal() {
           <select class="chico" data-cuenta="${p.id}" aria-label="Cuenta de ${esc(p.nombre)}" style="width:auto;min-height:34px;padding:4px 8px">${optCuentas(p)}</select>
           <button class="chico" data-ren="${p.id}">Renombrar</button>
           <button class="chico" data-tog="${p.id}">${p.activo ? "Desactivar" : "Activar"}</button>
-          <button class="chico" data-con="${p.id}" aria-expanded="false">Contacto</button>
+          <button class="chico" data-con="${p.id}" aria-haspopup="dialog">Contacto</button>
           <button class="chico peligro" data-del="${p.id}">Eliminar</button></div>
         ${contactoTxt(p) ? `<div class="muted small" style="flex-basis:100%">${contactoTxt(p)}</div>` : ""}
-        <form class="grid2" data-form-con="${p.id}" hidden style="flex-basis:100%;margin-top:8px" novalidate>
-          <div><label for="c-rut-${p.id}">RUT</label><input id="c-rut-${p.id}" data-c="rut" autocomplete="off" value="${esc(p.personal_contacto?.rut || "")}" placeholder="12.345.678-9"></div>
-          <div><label for="c-dir-${p.id}">Dirección</label><input id="c-dir-${p.id}" data-c="direccion" maxlength="200" autocomplete="off" value="${esc(p.personal_contacto?.direccion || "")}"></div>
-          <div><label for="c-tel-${p.id}">Teléfono</label><input id="c-tel-${p.id}" data-c="telefono" type="tel" maxlength="30" autocomplete="off" value="${esc(p.personal_contacto?.telefono || "")}" placeholder="+56 9 1234 5678"></div>
-          <div><label for="c-mail-${p.id}">Correo</label><input id="c-mail-${p.id}" data-c="correo" type="email" autocomplete="off" value="${esc(p.personal_contacto?.correo || "")}"></div>
-          <div class="acciones" style="margin:0"><button class="primary chico" type="submit">Guardar contacto</button></div>
-        </form></div>`).join("") || `<p class="vacio">Aún no hay personal.</p>`}</div>`);
+        </div>`).join("") || `<p class="vacio">Aún no hay personal.</p>`}</div>
+
+    <dialog id="dlg-con"><form id="form-con" method="dialog" novalidate>
+      <h2 id="con-titulo">Contacto</h2>
+      <p class="muted small" style="margin-top:0">Solo lo ven los administradores.</p>
+      <label for="con-rut">RUT</label><input id="con-rut" data-c="rut" autocomplete="off" placeholder="12.345.678-9">
+      <label for="con-dir">Dirección</label><input id="con-dir" data-c="direccion" maxlength="200" autocomplete="off">
+      <label for="con-tel">Teléfono</label><input id="con-tel" data-c="telefono" type="tel" inputmode="tel" maxlength="30" autocomplete="off" placeholder="+56 9 1234 5678">
+      <label for="con-mail">Correo</label><input id="con-mail" data-c="correo" type="email" autocomplete="off">
+      <div class="pie"><button type="button" data-cerrar-con>Cancelar</button><button class="primary" type="submit">Guardar</button></div>
+    </form></dialog>`);
   $("#form-p", v).onsubmit = async (ev) => {
     ev.preventDefault();
     const { error: e } = await sb.from("personal").insert({ empresa_id: H.empresa.id, nombre: $("#p-nombre").value.trim() });
@@ -540,15 +544,19 @@ async function personal() {
     personal();
   };
   const buscar = (id) => data.find((x) => x.id === id);
+  // Contacto: se edita en un diálogo (uno para toda la página, se llena con la persona elegida)
+  const dlgCon = $("#dlg-con", v), campo = (k) => $(`[data-c="${k}"]`, dlgCon);
+  let pid = null;
+  $("[data-cerrar-con]", v).onclick = () => dlgCon.close();
   $$("[data-con]", v).forEach((b) => (b.onclick = () => {
-    const f = $(`[data-form-con="${b.dataset.con}"]`, v);
-    f.hidden = !f.hidden;
-    b.setAttribute("aria-expanded", String(!f.hidden));
-    if (!f.hidden) f.querySelector("input").focus();
+    const p = buscar(b.dataset.con);
+    pid = p.id;
+    $("#con-titulo").textContent = "Contacto de " + p.nombre;
+    for (const k of ["rut", "direccion", "telefono", "correo"]) campo(k).value = p.personal_contacto?.[k] || "";
+    dlgCon.showModal();
   }));
-  $$("[data-form-con]", v).forEach((f) => (f.onsubmit = async (ev) => {
+  $("#form-con", v).onsubmit = async (ev) => {
     ev.preventDefault();
-    const pid = f.dataset.formCon, campo = (k) => f.querySelector(`[data-c="${k}"]`);
     const fila = { personal_id: pid, actualizado_en: new Date().toISOString() };
     for (const k of ["rut", "direccion", "telefono", "correo"]) fila[k] = campo(k).value.trim() || null;
     if (fila.rut) {
@@ -560,9 +568,10 @@ async function personal() {
       ? await sb.from("personal_contacto").upsert(fila)
       : await sb.from("personal_contacto").delete().eq("personal_id", pid);
     if (e) return aviso(msgError(e), true);
+    dlgCon.close();
     aviso("Contacto guardado.");
     personal();
-  }));
+  };
   $$("[data-cuenta]", v).forEach((s) => (s.onchange = async () => {
     const { error: e } = await sb.from("personal").update({ usuario_id: s.value || null }).eq("id", s.dataset.cuenta);
     if (e) return aviso(e.code === "23505" ? "Esa cuenta ya está vinculada a otra persona." : msgError(e), true);
