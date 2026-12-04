@@ -176,6 +176,26 @@ Umbrales de alarma: se editan por módulo en Administración → Sala de bombas 
 Cada módulo puede enviar como máximo una lectura cada 5 segundos (las más seguidas se ignoran): así, si alguien
 obtiene la clave de un módulo, no puede llenar la base de datos.
 
+### Nivel del estanque (sensor Tuya ME201W)
+El sensor manda sus datos a la nube de Tuya. La Edge Function `tuya-nivel` los trae cada 5 minutos y los guarda en
+`lecturas` (módulo `estanque-01`, tipo `estanque`). Horus muestra el nivel, el % de llenado, el estado y un gráfico;
+los eventos `nivel_alto` / `nivel_bajo` salen de las alarmas **Set Max / Set Min** configuradas en la app Tuya.
+
+1. Sensor agregado en la app Tuya Smart / Smart Life, con altura de instalación, profundidad máxima, Set Max y Set Min.
+2. Proyecto en [platform.tuya.com](https://platform.tuya.com) (Cloud → Project Management, método *Smart Home*) con la
+   cuenta de la app vinculada (Devices → Link App Account).
+3. Supabase → Edge Functions → Secrets: `TUYA_ACCESS_ID`, `TUYA_ACCESS_SECRET`, `TUYA_DEVICE_ID`, `TUYA_REGION` (`us` = Western America).
+4. Desplegar: `npx supabase functions deploy tuya-nivel --no-verify-jwt --project-ref TU-PROYECTO`
+5. SQL Editor (una vez; activa `pg_net` y `pg_cron` en Database → Extensions):
+   ```sql
+   select cron.schedule('tuya-nivel', '*/5 * * * *',
+     $$select net.http_post('https://TU-PROYECTO.supabase.co/functions/v1/tuya-nivel', '{}'::jsonb, timeout_milliseconds := 20000)$$);
+   ```
+
+- **Renovar la cuenta de Tuya cada ~6 meses** (Cloud → Cloud Services → IoT Core → Extend Trial Period). Si vence,
+  el estanque aparece "Desconectado" en Horus.
+- El ME201W mide hasta 4 m desde la tapa: en un estanque más alto, el nivel muy bajo queda fuera de rango.
+
 ## Archivos
 | Archivo | Para qué |
 |---|---|

@@ -58,6 +58,7 @@ async function panel(id) {
   cargando();
   const { data: d, error } = await sb.from("dispositivos").select("*, clientes(nombre)").eq("id", id).maybeSingle();
   if (error || !d) { vista(`<a href="#/sala" class="volver">← Sala de bombas</a><p class="vacio">No se encontró el módulo.</p>`); return; }
+  if (d.tipo === "estanque") return panelEstanque(d);
   const v = vista(`
     <a href="#/sala" class="volver">← Sala de bombas</a>
     <div class="cabecera" style="margin-bottom:12px">
@@ -193,4 +194,102 @@ async function panel(id) {
     timers.forEach(clearInterval);
     if (graficos) { graficos.th.destroy(); graficos.p.destroy(); }
   });
+}
+
+// ---------- Estanque (sensor de nivel Tuya ME201W, lo trae la Edge Function tuya-nivel) ----------
+const ESTADO_NIVEL = { normal: ["Normal", "ok"], upper_alarm: ["NIVEL ALTO", "mal"], lower_alarm: ["NIVEL BAJO", "mal"] };
+
+async function panelEstanque(d) {
+  const id = d.id;
+  const v = vista(`
+    <a href="#/sala" class="volver">← Sala de bombas</a>
+    <div class="cabecera" style="margin-bottom:12px">
+      <div><h1 style="margin:0">${esc(d.nombre)}</h1>
+        <div class="muted small">${esc(d.clientes?.nombre || "")}${d.ubicacion ? " · " + esc(d.ubicacion) : ""} · ${esc(d.id)}</div></div>
+      <div class="chip" id="estado"><span class="punto"></span> Esperando datos…</div>
+    </div>
+    <div class="alarmas" id="alarmas" hidden></div>
+    <section class="sensores">
+      <div class="sensor" id="c-nivel"><div class="etq">Nivel del agua</div><div class="valor" id="v-nivel">--</div><div class="extra">desde el fondo</div></div>
+      <div class="sensor"><div class="etq">Llenado</div><div class="valor" id="v-pct">--</div><div class="extra">de la profundidad máxima</div></div>
+      <div class="sensor" id="c-est"><div class="etq">Estado</div><div class="valor" id="v-est">--</div><div class="extra">Alarmas configuradas en la app Tuya</div></div>
+      <div class="sensor"><div class="etq">Batería del sensor</div><div class="valor" id="v-bat">--</div><div class="extra">ME201W</div></div>
+    </section>
+    <section class="sala-fila">
+      <div class="panel" style="margin:0">
+        <div class="cabecera" style="margin-bottom:10px"><h2 style="margin:0">Historial</h2>
+          <select id="rango" style="width:auto">
+            <option value="6">6 horas</option><option value="24" selected>24 horas</option>
+            <option value="168">7 días</option><option value="720">30 días</option>
+          </select></div>
+        <div class="graf"><canvas id="g-nivel"></canvas></div>
+      </div>
+      <div class="panel" style="margin:0"><h2>Eventos</h2><ul class="eventos" id="eventos"><li class="vacio">Sin eventos</li></ul></div>
+    </section>`, true);
+
+  let graf = null;
+  try {
+    await cargarScript(SCRIPTS.chart);
+    const css = (x) => getComputedStyle(document.documentElement).getPropertyValue(x).trim();
+    window.Chart.defaults.color = css("--muted");
+    window.Chart.defaults.borderColor = css("--line");
+    graf = new window.Chart($("#g-nivel", v), {
+      type: "line",
+      data: { labels: [], datasets: [{ label: "Nivel m", data: [], borderColor: css("--hum"), backgroundColor: css("--hum"), tension: .3, pointRadius: 0, borderWidth: 2 }] },
+      options: { maintainAspectRatio: false, animation: false, interaction: { mode: "index", intersect: false },
+        scales: { x: { ticks: { maxTicksLimit: innerWidth < 600 ? 4 : 8, maxRotation: 0 } } } },
+    });
+  } catch { aviso("No se pudo cargar el gráfico (¿sin internet?).", true); }
+
+  async function estado() {
+    const [l, dd] = await Promise.all([
+      sb.from("lecturas").select("ts, nivel_m, nivel_pct, nivel_estado, bateria").eq("dispositivo_id", id).order("ts", { ascending: false }).limit(1).maybeSingle(),
+      sb.from("dispositivos").select("ultima_lectura, umbrales").eq("id", id).maybeSingle(),
+    ]);
+    if (!$("#estado")) return;
+    const x = l.data;
+    const online = dd.data && enLinea({ ...d, ...dd.data });
+    $("#estado").className = "chip " + (x ? (online ? "ok" : "mal") : "");
+    $("#estado").innerHTML = !x ? "Sin datos todavía"
+      : online ? `<span class="punto ok"></span> En línea · ${hace(x.ts)}` : `<span class="punto mal"></span> DESCONECTADO · último dato ${hace(x.ts)}`;
+    const num = (n, dec) => (n == null ? "--" : Number(n).toFixed(dec).replace(".", ","));
+    $("#v-nivel").innerHTML = `${num(x?.nivel_m, 2)}<small> m</small>`;
+    $("#v-pct").innerHTML = `${num(x?.nivel_pct, 0)}<small> %</small>`;
+    $("#v-bat").innerHTML = `${num(x?.bateria, 0)}<small> %</small>`;
+    const [txt, cls] = ESTADO_NIVEL[x?.nivel_estado] || [x?.nivel_estado || "--", ""];
+    $("#v-est").textContent = txt;
+    $("#v-est").style.color = cls === "mal" ? "var(--bad)" : cls === "ok" ? "var(--ok)" : "";
+    const alarma = cls === "mal";
+    $("#c-nivel").classList.toggle("alarma", alarma);
+    $("#c-est").classList.toggle("alarma", alarma);
+    const items = [];
+    if (x && !online) items.push("• El sensor no está enviando datos");
+    if (alarma) items.push(`• ${txt}: ${num(x.nivel_m, 2)} m (${num(x.nivel_pct, 0)} %)`);
+    $("#alarmas").hidden = !items.length;
+    $("#alarmas").innerHTML = `<b>Alarmas activas</b><br>${items.join("<br>")}`;
+  }
+
+  async function historial() {
+    if (!graf) return;
+    const horas = Number($("#rango").value);
+    const { data, error: e } = await sb.rpc("historial_nivel", { p_dispositivo: id, p_horas: horas });
+    if (e || !$("#g-nivel")) return;
+    graf.data.labels = data.map((f) => new Date(f.ts).toLocaleString("es-CL",
+      horas > 24 ? { day: "2-digit", month: "2-digit", hour: "2-digit", hour12: false } : { hour: "2-digit", minute: "2-digit", hour12: false }));
+    graf.data.datasets[0].data = data.map((f) => f.nivel_m);
+    graf.update("none");
+  }
+
+  async function eventos() {
+    const { data } = await sb.from("eventos_sala").select("*").eq("dispositivo_id", id).order("ts", { ascending: false }).limit(60);
+    if (!$("#eventos")) return;
+    $("#eventos").innerHTML = data?.length ? data.map((e) => `<li><time>${fmtHora(e.ts)}</time>
+      <span class="chip ${e.tipo === "bateria_baja" ? "warn" : "mal"}" style="font-size:11px">${esc(e.tipo)}</span> ${esc(e.detalle)}</li>`).join("")
+      : `<li class="vacio">Sin eventos</li>`;
+  }
+
+  $("#rango", v).onchange = historial;
+  estado(); historial(); eventos();
+  const timers = [setInterval(estado, 30000), setInterval(eventos, 30000), setInterval(historial, 300000)];
+  alSalirDeVista(() => { timers.forEach(clearInterval); graf?.destroy(); });
 }

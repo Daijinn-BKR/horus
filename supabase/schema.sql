@@ -633,6 +633,57 @@ language sql stable as $$
    group by 1 order by 1;
 $$;
 
+-- ============ NIVEL DE ESTANQUE (sensor Tuya ME201W) ============
+-- El sensor manda sus datos a la nube de Tuya; la Edge Function "tuya-nivel" los trae cada minuto
+-- (pg_cron, ver README) y los guarda con registrar_nivel().
+alter table dispositivos add column if not exists tipo text not null default 'ambiente';
+alter table dispositivos drop constraint if exists dispositivos_tipo_check;
+alter table dispositivos add constraint dispositivos_tipo_check check (tipo in ('ambiente', 'estanque'));
+alter table lecturas add column if not exists nivel_m real;        -- altura del agua desde el fondo
+alter table lecturas add column if not exists nivel_pct real;      -- % de la profundidad máxima configurada en la app
+alter table lecturas add column if not exists nivel_estado text;   -- normal | upper_alarm | lower_alarm
+alter table lecturas add column if not exists bateria integer;
+
+insert into dispositivos (id, nombre, ubicacion, tipo, umbrales) values
+  ('estanque-01', 'Estanque sala de bombas', 'Sala de bombas', 'estanque', '{"offline_seg":900,"bateria_min":20}')
+on conflict (id) do nothing;
+
+create or replace function registrar_nivel(p_dispositivo text, p_datos jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare d dispositivos; l lecturas;
+begin
+  select * into d from dispositivos where id = p_dispositivo and activo and tipo = 'estanque';
+  if d.id is null then raise exception 'Estanque % no existe o está inactivo', p_dispositivo; end if;
+
+  insert into lecturas (dispositivo_id, motivo, nivel_m, nivel_pct, nivel_estado, bateria)
+  values (d.id, 'tuya', num_o_null(p_datos->'nivel_m'), num_o_null(p_datos->'nivel_pct'),
+          left(p_datos->>'nivel_estado', 20), num_o_null(p_datos->'bateria')::int)
+  returning * into l;
+  update dispositivos set ultima_lectura = l.ts where id = d.id;
+
+  if l.nivel_estado = 'upper_alarm' then
+    perform registrar_evento_sala(d.id, 'nivel_alto', format('Nivel ALTO: %s m (%s %%)', l.nivel_m, l.nivel_pct), 600); end if;
+  if l.nivel_estado = 'lower_alarm' then
+    perform registrar_evento_sala(d.id, 'nivel_bajo', format('Nivel BAJO: %s m (%s %%)', l.nivel_m, l.nivel_pct), 600); end if;
+  if l.bateria < coalesce((d.umbrales->>'bateria_min')::int, 20) then
+    perform registrar_evento_sala(d.id, 'bateria_baja', format('Batería del sensor baja: %s %%', l.bateria), 86400); end if;
+  return jsonb_build_object('ok', true);
+end $$;
+revoke all on function registrar_nivel(text, jsonb) from public, anon, authenticated;
+grant execute on function registrar_nivel(text, jsonb) to service_role;
+
+create or replace function historial_nivel(p_dispositivo text, p_horas int)
+returns table (ts timestamptz, nivel_m real, nivel_pct real)
+language sql stable as $$
+  with p as (select greatest(least(coalesce(p_horas, 24), 24 * 31), 1) as horas),
+       b as (select greatest(floor(horas * 3600 / 300.0), 10)::int as seg, horas from p)
+  select to_timestamp(floor(extract(epoch from l.ts) / b.seg) * b.seg) as ts,
+         round(avg(l.nivel_m)::numeric, 2)::real, round(avg(l.nivel_pct)::numeric, 0)::real
+    from lecturas l, b
+   where l.dispositivo_id = p_dispositivo and l.ts >= now() - make_interval(hours => b.horas)
+   group by 1 order by 1;
+$$;
+
 -- ============ ARCHIVOS (fotos y videos de equipos) ============
 -- ¿El archivo ya tiene su registro? Si no lo tiene (falló el paso de guardarlo), quien lo subió lo puede borrar.
 -- (plpgsql: las tablas ot_archivos y la columna servicios.foto se crean más abajo y aquí solo se consulta al usarla)
