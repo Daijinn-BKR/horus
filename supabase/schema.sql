@@ -2168,7 +2168,7 @@ begin
   end if;
   -- Lo que quedó de cuando el PC estaba apagado no se imprime de sorpresa después
   delete from cola_impresion where creado_en < now() - interval '1 minute';
-  return query delete from cola_impresion returning datos;
+  return query delete from cola_impresion where true returning datos;   -- "where true": Supabase rechaza DELETE sin WHERE
 end $$;
 revoke all on function tomar_impresiones(text) from public;
 grant execute on function tomar_impresiones(text) to anon;

@@ -15,6 +15,7 @@ import sys
 import textwrap
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -144,7 +145,8 @@ def escuchar_nube():
                     except Exception as e:
                         sys.stderr.write("No se pudo imprimir la etiqueta de la nube: %s\n" % e)
         except Exception as e:  # sin internet, Supabase caído, clave mala: se reintenta
-            sys.stderr.write("Cola de impresión: %s\n" % e)
+            detalle = e.read().decode(errors="replace")[:300] if isinstance(e, urllib.error.HTTPError) else ""
+            sys.stderr.write("Cola de impresión: %s %s\n" % (e, detalle))
             time.sleep(27)
         time.sleep(3)
 
