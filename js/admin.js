@@ -361,7 +361,7 @@ async function rutClientes() {
   cargando();
   // Sin la columna facturas (pesa ~90% de la tabla): se piden al hacer clic en el RUT
   const [{ data, error }, dias] = await Promise.all([
-    sb.from("rut_clientes").select("rut, nombre, direccion, comuna, ciudad, n_facturas").order("nombre"),
+    sb.from("rut_clientes").select("rut, nombre, telefono, direccion, comuna, ciudad, n_facturas").order("nombre"),
     facturasPendientes(true).catch(() => null),
   ]);
   const v = vista(cabecera("RUT Clientes", `<button id="rc-csv">Descargar CSV</button><button id="rc-cargar">Cargar CSV</button>
@@ -374,7 +374,14 @@ async function rutClientes() {
     <div id="rc-res"></div>
     <dialog id="rc-dlg"><h2 id="rc-dlg-t"></h2><p class="muted small" id="rc-dlg-s"></p>
       <div id="rc-dlg-l" class="tabla-wrap" style="max-height:55vh;overflow:auto;margin-top:8px"></div>
-      <div class="pie"><button type="button" id="rc-dlg-x">Cerrar</button></div></dialog>`, true);
+      <div class="pie"><button type="button" id="rc-dlg-x">Cerrar</button></div></dialog>
+    <dialog id="rc-ed"><form id="rc-ed-f" novalidate><h2>Editar cliente</h2>
+      <label for="rc-ed-nombre" class="req">Nombre</label><input id="rc-ed-nombre" required>
+      <label for="rc-ed-rut" class="req">RUT</label><input id="rc-ed-rut" required placeholder="12.345.678-9" autocomplete="off">
+      <label for="rc-ed-tel">Teléfono</label><input id="rc-ed-tel" type="tel" inputmode="tel" placeholder="+56 9 1234 5678">
+      <label for="rc-ed-dir">Dirección</label><input id="rc-ed-dir">
+      <div class="pie"><button type="button" id="rc-ed-x">Cancelar</button><button class="primary" type="submit">Guardar</button></div>
+    </form></dialog>`, true);
   if (error) return ($("#rc-res", v).innerHTML = `<p class="vacio">${esc(msgCarga(error, "rut_clientes"))}</p>`);
 
   const pintar = () => {
@@ -384,10 +391,11 @@ async function rutClientes() {
       || (qd.length >= 3 && /^[0-9kK.\- ]+$/.test(q) && soloDigitos(c.rut).includes(qd)));
     $("#rc-conteo").textContent = data.length ? `${nf.format(l.length)} de ${nf.format(data.length)} clientes` : "";
     $("#rc-res").innerHTML = l.length ? `<div class="tabla-wrap"><table class="tabla">
-      <thead><tr><th>RUT</th><th>Nombre</th><th>Dirección</th><th>Comuna</th><th>Ciudad</th></tr></thead>
+      <thead><tr><th>RUT</th><th>Nombre</th><th>Teléfono</th><th>Dirección</th><th>Comuna</th><th>Ciudad</th></tr></thead>
       <tbody>${l.map((c, i) => `<tr><td style="white-space:nowrap"><button type="button" class="chico" data-i="${i}"
-        title="Ver facturas asociadas">${esc(c.rut)} <span class="muted small">(${c.n_facturas ?? 0})</span></button></td><td>${esc(c.nombre)}</td>
-        <td>${esc(c.direccion || "")}</td><td>${esc(c.comuna || "")}</td><td>${esc(c.ciudad || "")}</td></tr>`).join("")}</tbody>
+        title="Ver facturas asociadas">${esc(c.rut)} <span class="muted small">(${c.n_facturas ?? 0})</span></button></td><td><button type="button" class="lapiz" data-ed="${i}"
+        title="Editar" aria-label="Editar ${esc(c.nombre)}">✎</button>${esc(c.nombre)}</td>
+        <td style="white-space:nowrap">${esc(c.telefono || "")}</td><td>${esc(c.direccion || "")}</td><td>${esc(c.comuna || "")}</td><td>${esc(c.ciudad || "")}</td></tr>`).join("")}</tbody>
     </table></div>` : `<p class="vacio">${data.length ? "Sin resultados." : "Todavía no hay datos. Usa “Cargar CSV”."}</p>`;
     vistos = l;
   };
@@ -396,6 +404,8 @@ async function rutClientes() {
   const orden = new Intl.Collator("es", { numeric: true }), dlg = $("#rc-dlg", v);
   const pesos = new Intl.NumberFormat("es-CL", { style: "currency", currency: "CLP" });
   $("#rc-res", v).onclick = async (ev) => {
+    const ed = ev.target.closest("[data-ed]");
+    if (ed) return editar(vistos[+ed.dataset.ed]);
     const b = ev.target.closest("[data-i]");
     if (!b) return;
     const c = vistos[+b.dataset.i];
@@ -416,6 +426,39 @@ async function rutClientes() {
     dlg.showModal();
   };
   $("#rc-dlg-x", v).onclick = () => dlg.close();
+  // Lápiz junto al nombre: corregir nombre, RUT, teléfono o dirección a mano
+  const ded = $("#rc-ed", v), MSG_RUT = "RUT inválido: revisa el número y el dígito verificador.";
+  let editando = null;
+  const editar = (c) => {
+    editando = c;
+    $("#rc-ed-nombre").value = c.nombre;
+    $("#rc-ed-rut").value = c.rut;
+    $("#rc-ed-tel").value = c.telefono || "";
+    $("#rc-ed-dir").value = c.direccion || "";
+    $$("#rc-ed [aria-invalid]").forEach((i) => i.removeAttribute("aria-invalid"));
+    ded.showModal();
+  };
+  $("#rc-ed-x", v).onclick = () => ded.close();
+  $("#rc-ed-f", v).onsubmit = async (ev) => {
+    ev.preventDefault();
+    const nombre = $("#rc-ed-nombre").value.trim();
+    if (!nombre) { aviso("Falta el nombre del cliente.", true); return $("#rc-ed-nombre").focus(); }
+    // el RUT se revisa solo si se cambió: algunos de las facturas antiguas no pasan el dígito verificador
+    const rutIn = $("#rc-ed-rut");
+    const rut = rutIn.value.trim() === editando.rut ? editando.rut : validarCampo(rutIn, normalizarRut, MSG_RUT);
+    if (rut === undefined) return;
+    if (!rut) { aviso("Falta el RUT.", true); return rutIn.focus(); }
+    const telefono = validarCampo($("#rc-ed-tel"), normalizarTelefono, "Teléfono inválido: debe tener 9 dígitos (ej. +56 9 1234 5678).");
+    if (telefono === undefined) return;
+    const datos = { nombre, rut, telefono, direccion: $("#rc-ed-dir").value.trim() || null };
+    const { data: r, error: e } = await sb.from("rut_clientes").update(datos).eq("rut", editando.rut).select("rut");
+    if (e) return aviso(e.code === "23505" ? `Ya existe otro cliente con el RUT ${rut}.` : msgError(e), true);
+    if (!r.length) return aviso("No se guardó: falta actualizar la base de datos (schema.sql).", true);
+    Object.assign(editando, datos);
+    ded.close();
+    aviso("Cliente actualizado.");
+    pintar();
+  };
   // clic fuera del menú lo cierra (el borde interno del diálogo también es "el diálogo", por eso se mira la posición)
   dlg.onclick = (ev) => {
     const r = dlg.getBoundingClientRect();
@@ -431,7 +474,7 @@ async function rutClientes() {
       const filas = /\.csv$/i.test(f.name) ? leerCSV(await f.text()) : (await leerArchivo(f))[0].filas;
       const { columnas, datos } = separarEncabezado(filas);
       const col = (n) => columnas.findIndex((c) => normal(c) === n);
-      const idx = Object.fromEntries(["rut", "nombre", "direccion", "comuna", "ciudad", "archivo", "facturas_asociadas"].map((n) => [n, col(n)]));
+      const idx = Object.fromEntries(["rut", "nombre", "telefono", "direccion", "comuna", "ciudad", "archivo", "facturas_asociadas"].map((n) => [n, col(n)]));
       if (idx.rut < 0 || idx.nombre < 0) throw new Error("El archivo debe tener las columnas rut y nombre.");
       const items = datos.map((fila) => Object.fromEntries(Object.entries(idx).map(([k, i]) => [k, i < 0 || fila[i] == null ? null : String(fila[i]).trim()])))
         .filter((x) => x.rut && x.nombre)
@@ -486,10 +529,10 @@ async function rutClientes() {
   };
   // La lista completa en el mismo formato de receptores.csv (se puede volver a cargar con "Cargar CSV")
   $("#rc-csv", v).onclick = async () => {
-    const { data: t, error: e } = await sb.from("rut_clientes").select("rut, nombre, direccion, comuna, ciudad, facturas").order("nombre");
+    const { data: t, error: e } = await sb.from("rut_clientes").select("rut, nombre, telefono, direccion, comuna, ciudad, facturas").order("nombre");
     if (e) return aviso(msgError(e), true);
-    descargarCSV("receptores", ["archivo", "rut", "nombre", "direccion", "comuna", "ciudad", "facturas_asociadas"],
-      t.map((c) => [(c.facturas[0] || "").split(" (")[0], c.rut, c.nombre, c.direccion, c.comuna, c.ciudad, c.facturas.join(" | ")]));
+    descargarCSV("receptores", ["archivo", "rut", "nombre", "telefono", "direccion", "comuna", "ciudad", "facturas_asociadas"],
+      t.map((c) => [(c.facturas[0] || "").split(" (")[0], c.rut, c.nombre, c.telefono, c.direccion, c.comuna, c.ciudad, c.facturas.join(" | ")]));
   };
   pintar();
   $("#rc-buscar", v).focus();

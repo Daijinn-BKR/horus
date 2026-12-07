@@ -296,6 +296,22 @@ do $$ declare r jsonb; begin
   raise notice 'OK: subir facturas suma, crea y no repite';
 end $$;
 reset role;
+-- Editar a mano en RUT Clientes (lápiz): el admin sí, el operario no
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
+set local role authenticated;
+update rut_clientes set nombre = 'HACKEADO' where rut = '76.000.000-0';
+reset role;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+set local role authenticated;
+update rut_clientes set nombre = 'CLIENTE CORREGIDO', rut = '76.000.001-9', telefono = '+56 9 1234 5678'
+ where rut = '76.000.000-0';
+do $$ begin
+  if exists (select 1 from rut_clientes where nombre = 'HACKEADO') then raise exception 'FALLA: un operario editó RUT Clientes'; end if;
+  if not exists (select 1 from rut_clientes where rut = '76.000.001-9' and nombre = 'CLIENTE CORREGIDO' and telefono = '+56 9 1234 5678') then
+    raise exception 'FALLA: el admin no pudo editar nombre, RUT y teléfono en RUT Clientes'; end if;
+  raise notice 'OK: solo el admin edita RUT Clientes';
+end $$;
+reset role;
 -- Recordatorio de facturas: el operario no lo ve ni lo reinicia
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
 set local role authenticated;

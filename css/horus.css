@@ -149,6 +149,10 @@ table.tabla th, table.tabla td { padding: 8px 10px; border-bottom: 1px solid var
 table.tabla th { font-size: 13px; color: var(--muted); font-weight: 600; background: var(--bg); }
 table.tabla td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 table.tabla tr:last-child td { border-bottom: none; }
+/* Lápiz de editar: aparece al pasar el mouse por la fila (en celulares, sin mouse, siempre se ve) */
+button.lapiz { min-height: 0; padding: 0 6px 0 0; border: 0; background: none; color: var(--muted); opacity: 0; }
+tr:hover button.lapiz, button.lapiz:focus-visible { opacity: 1; }
+@media (hover: none) { button.lapiz { opacity: 1; } }
 .in { color: var(--ok); } .out { color: var(--bad); }
 
 /* ---------- Equipos ---------- */

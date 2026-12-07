@@ -1406,6 +1406,8 @@ begin
 end $$;
 -- Cantidad de facturas: la lista la muestra sin descargar las facturas (se piden al hacer clic en el RUT)
 alter table rut_clientes add column if not exists n_facturas integer generated always as (cardinality(facturas)) stored;
+-- Teléfono: no viene en las facturas, el admin lo escribe a mano (lápiz junto al nombre)
+alter table rut_clientes add column if not exists telefono text;
 
 create or replace function cargar_rut_clientes(p_items jsonb) returns integer
 language plpgsql security definer set search_path = public as $$
@@ -1420,13 +1422,14 @@ begin
   delete from rut_clientes where true;
   -- RUT repetido: quedan los datos de la primera fila y se juntan todas sus facturas
   with x as (
-    select trim(i->>'rut') as rut, trim(i->>'nombre') as nombre, nullif(trim(i->>'direccion'), '') as direccion,
+    select trim(i->>'rut') as rut, trim(i->>'nombre') as nombre, nullif(trim(i->>'telefono'), '') as telefono,
+           nullif(trim(i->>'direccion'), '') as direccion,
            nullif(trim(i->>'comuna'), '') as comuna, nullif(trim(i->>'ciudad'), '') as ciudad,
            coalesce(i->'facturas', '[]'::jsonb) as facturas, o
       from jsonb_array_elements(p_items) with ordinality as t(i, o)
      where nullif(trim(i->>'rut'), '') is not null and nullif(trim(i->>'nombre'), '') is not null)
-  insert into rut_clientes (rut, nombre, direccion, comuna, ciudad, facturas)
-  select distinct on (rut) rut, nombre, direccion, comuna, ciudad,
+  insert into rut_clientes (rut, nombre, telefono, direccion, comuna, ciudad, facturas)
+  select distinct on (rut) rut, nombre, telefono, direccion, comuna, ciudad,
          array(select distinct trim(f) from x y, jsonb_array_elements_text(y.facturas) f
                 where y.rut = x.rut and trim(f) <> '' order by 1)
     from x order by rut, o;
@@ -1438,6 +1441,7 @@ grant  execute on function cargar_rut_clientes(jsonb) to authenticated;
 
 call horus_preparar_rls(array['rut_clientes']);
 create policy "rutc_ver" on rut_clientes for select to authenticated using (es_admin());
+create policy "rutc_editar" on rut_clientes for update to authenticated using (es_admin()) with check (es_admin());
 
 -- =====================================================================
 --  Servicios: número de visitas, informe de visita (IV) y una foto por visita.
