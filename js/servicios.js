@@ -20,6 +20,19 @@ const serie = (s) => s.serie_id || s.id;
 const tags = (s) => `<div class="tags">${s.tipos.map((t) => `<span class="chip info">${esc(etiquetaTipo(t, s))}</span>`).join("")}</div>`;
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
+// GPS del celular al registrar un servicio. Nunca falla: si no hay ubicación, devuelve el motivo.
+const ubicacionActual = () => new Promise((ok) => {
+  if (!navigator.geolocation) return ok({ error: "El dispositivo no entrega ubicación" });
+  navigator.geolocation.getCurrentPosition(
+    (p) => ok({ lat: p.coords.latitude, lng: p.coords.longitude, precision_m: Math.round(p.coords.accuracy) }),
+    (e) => ok({ error: ["", "Permiso de ubicación denegado", "Ubicación no disponible", "El GPS no respondió a tiempo"][e.code] || "Error de ubicación" }),
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+});
+// Solo para el admin (la tabla servicio_ubicacion solo la lee el admin)
+const ubicacionTxt = (u) => !u ? "" : u.lat != null
+  ? `<div class="muted small">Ubicación al registrar: <a href="https://www.google.com/maps?q=${u.lat},${u.lng}" target="_blank" rel="noopener">ver en el mapa</a>${u.precision_m != null ? ` (±${u.precision_m} m)` : ""}</div>`
+  : `<div class="muted small">Sin ubicación al registrar: ${esc(u.error)}</div>`;
+
 // ---------- Lista (personal) ----------
 async function lista() {
   cargando();
@@ -45,7 +58,8 @@ async function lista() {
     <div id="lista" class="lista"></div>`);
   let datos = [], totalPeg = {};
   const cargar = async () => {
-    let q = sb.from("servicios").select("*, clientes(nombre), servicio_personal(personal_id, personal(nombre)), servicio_archivos(ruta, tipo)")
+    let q = sb.from("servicios").select("*, clientes(nombre), servicio_personal(personal_id, personal(nombre)), servicio_archivos(ruta, tipo)"
+      + (esAdmin() ? ", servicio_ubicacion(lat, lng, precision_m, error)" : ""))
       .eq("empresa_id", H.empresa.id)
       .order("fecha", { ascending: false }).order("creado_en", { ascending: false }).limit(300);
     if ($("#h-cli").value) q = q.eq("cliente_id", $("#h-cli").value);
@@ -92,6 +106,7 @@ async function lista() {
         </div>
         ${tags(s)}
         <div class="muted small">Personal: ${s.servicio_personal.map((x) => esc(x.personal?.nombre)).join(", ") || "—"}</div>
+        ${ubicacionTxt(s.servicio_ubicacion)}
         ${falta(s) && s.proxima_fecha ? `<div class="muted small">${ORDINAL[s.visita + 1] ? ORDINAL[s.visita + 1][0].toUpperCase() + ORDINAL[s.visita + 1].slice(1) : "Siguiente"} visita: <b>${fecha(s.proxima_fecha)}</b></div>` : ""}
         ${s.pegajosas_agregadas || s.pegajosas_quitadas ? `<div class="muted small">Pegajosas: +${s.pegajosas_agregadas} / −${s.pegajosas_quitadas} · el cliente tiene ${totalPeg[s.cliente_id] ?? "—"}</div>` : ""}
         ${s.observaciones ? `<p style="margin:8px 0 0;white-space:pre-wrap"><span class="muted small">Observaciones internas:</span> ${esc(s.observaciones)}</p>` : ""}
@@ -205,6 +220,7 @@ async function formulario(id, desde = null) {
         <span class="muted small" id="f-videos-n"></span></div>
       <p class="muted small" style="margin:4px 0 0">Máximo 50 MB por video.</p>
       ${campoFoto("foto", "Foto", "el IV completo y otras cosas, opcional")}
+      ${!id && !esAdmin() ? `<p class="muted small">Al guardar se registra tu ubicación actual (solo la ve la administración).</p>` : ""}
       <div class="guardar"><a class="btn" href="#/servicios">Cancelar</a>
         <button class="primary" type="submit" id="btn-guardar">${id ? "Guardar cambios" : "Guardar servicio"}</button></div>
     </form>`);
@@ -353,10 +369,14 @@ async function formulario(id, desde = null) {
     if (!id) Object.assign(fila, { empresa_id: H.empresa.id, visita: s.visita, serie_id: s.serie_id });
     const btn = $("#btn-guardar");
     btn.disabled = true;
+    // Ubicación del personal al crear (no del admin, que suele registrar desde la oficina). Se pide mientras se guarda.
+    const ubic = !id && !esAdmin() ? ubicacionActual() : null;
     // El servicio y su personal se guardan juntos: si algo falla, no queda nada a medias
     const r = await sb.rpc("srv_guardar", { p_id: id || null, p_datos: fila, p_personal: ops });
     if (r.error) { btn.disabled = false; return aviso("Error al guardar: " + msgError(r.error), true); }
     const sid = r.data;
+    // Si no se pudo guardar la ubicación, el servicio igual queda registrado
+    if (ubic) await sb.from("servicio_ubicacion").insert({ servicio_id: sid, ...(await ubic) });
     olvidarAvisos(); // la próxima visita del calendario puede haber cambiado
     // Archivos: si alguno no se sube, el servicio ya quedó guardado y se abre para volver a agregarlo
     const reabrir = () => {

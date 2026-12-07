@@ -2173,4 +2173,60 @@ end $$;
 revoke all on function tomar_impresiones(text) from public;
 grant execute on function tomar_impresiones(text) to anon;
 
+-- =====================================================================
+--  Ubicación del personal al registrar un servicio (GPS del celular). Solo la ve el administrador.
+--  Se guarda una vez, al crear el servicio; si el GPS falló, queda el motivo en "error".
+-- =====================================================================
+create table if not exists servicio_ubicacion (
+  servicio_id    uuid primary key references servicios(id) on delete cascade,
+  lat            double precision check (lat between -90 and 90),
+  lng            double precision check (lng between -180 and 180),
+  precision_m    real check (precision_m >= 0),
+  error          text check (length(error) <= 120),
+  registrado_por uuid default auth.uid() references perfiles(id) on delete set null,
+  registrado_en  timestamptz not null default now(),
+  check ((lat is null) = (lng is null) and (lat is not null or error is not null))
+);
+drop trigger if exists fijar_autor on servicio_ubicacion;
+create trigger fijar_autor before insert or update on servicio_ubicacion for each row execute function fijar_autor('registrado_por', '');
+call horus_preparar_rls(array['servicio_ubicacion']);
+create policy "su_ver"   on servicio_ubicacion for select to authenticated using (es_admin());
+-- Solo en el momento: hasta 10 min después de crear el servicio, con la hora del servidor. Nadie la edita después.
+create policy "su_crear" on servicio_ubicacion for insert to authenticated
+  with check (registrado_en = now() and exists (select 1 from servicios s where s.id = servicio_id
+              and es_staff(s.empresa_id) and s.creado_en > now() - interval '10 minutes'));
+
+-- =====================================================================
+--  Comentarios de un equipo (Omega): los escriben el admin y el jefe eléctrico; los lee todo el personal.
+--  El autor lo pone la base de datos. Cada uno borra los suyos; el admin, cualquiera.
+-- =====================================================================
+create table if not exists equipo_comentarios (
+  id            uuid primary key default gen_random_uuid(),
+  equipo_id     text not null references equipos(id) on delete cascade,
+  texto         text not null check (length(trim(texto)) between 1 and 2000),
+  autor         uuid references perfiles(id) on delete set null,
+  autor_nombre  text,               -- el personal no puede leer la tabla perfiles
+  creado_en     timestamptz not null default now()
+);
+create index if not exists equipo_comentarios_idx on equipo_comentarios (equipo_id, creado_en desc);
+create or replace function equipo_comentario_autor() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then return new; end if;   -- SQL Editor / migración: se respeta lo enviado
+  new.autor := auth.uid();
+  new.autor_nombre := ot_nombre_usuario();
+  new.creado_en := now();
+  return new;
+end $$;
+drop trigger if exists equipo_comentario_autor on equipo_comentarios;
+create trigger equipo_comentario_autor before insert on equipo_comentarios
+  for each row execute function equipo_comentario_autor();
+call horus_auditar(array['equipo_comentarios']);
+call horus_preparar_rls(array['equipo_comentarios']);
+create policy "ec_ver"    on equipo_comentarios for select to authenticated
+  using (exists (select 1 from equipos e where e.id = equipo_id));
+create policy "ec_crear"  on equipo_comentarios for insert to authenticated
+  with check (autor = auth.uid() and exists (select 1 from equipos e where e.id = equipo_id and es_jefe(e.empresa_id)));
+create policy "ec_borrar" on equipo_comentarios for delete to authenticated using (es_admin() or autor = auth.uid());
+
 notify pgrst, 'reload schema';

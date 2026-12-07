@@ -1,7 +1,7 @@
 // Horus · Equipos (motores y bombas): fichas, mediciones, fotos/videos y QR
 import {
   sb, H, OPC, $, $$, esc, aviso, msgError, vista, cargando, alSalirDeVista, fecha, fechaHora, hoy,
-  chipEstado, unicos, linkEquipo, qrImagen, dato, descargarCSV, filtroClienteFechas, pasaClienteFechas, nombreCSV, clientesEmpresa, checksPersonal, fotosPersonal, campoCliente, activarCampoCliente, clienteElegido, esAdmin, esCliente,
+  chipEstado, unicos, linkEquipo, qrImagen, dato, descargarCSV, filtroClienteFechas, pasaClienteFechas, nombreCSV, clientesEmpresa, checksPersonal, fotosPersonal, campoCliente, activarCampoCliente, clienteElegido, esAdmin, esJefe, esCliente,
   abrirLector, cerrarLector,
 } from "./nucleo.js";
 import { fichaLimitadaHTML } from "./publico.js";
@@ -166,6 +166,7 @@ async function ficha(id, refresco = false) {
     </div>
 
     <div class="panel" id="mext"><h2>Mantención externa</h2><p class="muted small" style="margin:0">Cargando…</p></div>
+    <div class="panel" id="coment"><h2>Comentarios</h2><p class="muted small" style="margin:0">Cargando…</p></div>
 
     <div class="panel"><h2>Datos</h2><dl class="datos">
       <dt>Cliente</dt><dd>${esc(nombreCliente(e))}</dd>${GENERAL.map((c) => filaDato(c, e)).join("")}</dl></div>
@@ -200,14 +201,46 @@ async function ficha(id, refresco = false) {
   $("#in-videos", v).onchange = $("#in-video-cam", v).onchange = (ev) => subirArchivos(e, ev.target.files, "video");
   cargarMedios(e.id);
   cargarExterna(e);
+  cargarComentarios(e);
 
   if (!refresco) {
     const canal = sb.channel("equipo-" + e.id)
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "equipos", filter: `id=eq.${e.id}` },
-        () => { if (!document.querySelector("#vista input:focus")) ficha(e.id, true); })
+        () => { if (!document.querySelector("#vista input:focus, #vista textarea:focus")) ficha(e.id, true); })
       .subscribe();
     alSalirDeVista(() => sb.removeChannel(canal));
   }
+}
+
+// ---------- Comentarios: los escriben el admin y el jefe eléctrico; los lee todo el personal ----------
+async function cargarComentarios(e) {
+  const c = $("#coment");
+  if (!c) return;
+  const { data, error } = await sb.from("equipo_comentarios").select("*").eq("equipo_id", e.id).order("creado_en", { ascending: false });
+  if (error) { c.hidden = true; return; } // tabla aún no creada en Supabase
+  c.innerHTML = `<h2>Comentarios</h2>
+    ${esJefe() ? `<form id="form-com">
+      <label for="com-txt">Nuevo comentario</label><textarea id="com-txt" rows="3" maxlength="2000"></textarea>
+      <div class="botones"><button class="primary" type="submit">Agregar comentario</button></div></form>` : ""}
+    ${data.length ? data.map((x) => `<div style="padding:8px 0;border-top:1px solid var(--line)">
+      <div class="t-top"><span class="muted small">${esc(x.autor_nombre || "—")} · ${esc(fechaHora(x.creado_en))}</span>
+        ${esAdmin() || x.autor === H.perfil?.id ? `<button type="button" class="peligro chico" data-borrar="${x.id}">Eliminar</button>` : ""}</div>
+      <div style="white-space:pre-wrap">${esc(x.texto)}</div></div>`).join("")
+    : `<p class="muted small" style="margin:0">Sin comentarios.</p>`}`;
+  if ($("#form-com", c)) $("#form-com", c).onsubmit = async (ev) => {
+    ev.preventDefault();
+    const texto = $("#com-txt").value.trim();
+    if (!texto) return aviso("Escribe el comentario.", true);
+    const { error: err } = await sb.from("equipo_comentarios").insert({ equipo_id: e.id, texto });
+    if (err) return aviso(msgError(err), true);
+    cargarComentarios(e);
+  };
+  $$("[data-borrar]", c).forEach((b) => (b.onclick = async () => {
+    if (!confirm("¿Eliminar este comentario?")) return;
+    const { data: q, error: err } = await sb.from("equipo_comentarios").delete().eq("id", b.dataset.borrar).select("id");
+    if (err || !q?.length) return aviso(err ? msgError(err) : "No se pudo eliminar el comentario.", true);
+    cargarComentarios(e);
+  }));
 }
 
 // ---------- Mantención externa: equipos que salen del taller y vuelven ----------

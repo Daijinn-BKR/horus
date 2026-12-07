@@ -701,5 +701,79 @@ do $$ declare ok boolean := false; r jsonb[]; begin
 end $$;
 reset role;
 
+-- ---------- Ubicación del servicio: la registra quien lo crea, en el momento; solo la ve el admin ----------
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000001b', true);  -- operario de Lafken
+set local role authenticated;
+do $$ declare v uuid; ok boolean := false; begin
+  v := srv_guardar(null, '{"empresa_id":"lafken","cliente_id":"00000000-0000-0000-0000-0000000000c3","fecha":"2026-06-01",
+                          "tipos":["Desinfección"],"iv":"9001","csi":"11111"}', array['00000000-0000-0000-0000-0000000000e1']::uuid[]);
+  insert into servicio_ubicacion (servicio_id, lat, lng, precision_m) values (v, -41.47, -72.94, 12);
+  if exists (select 1 from servicio_ubicacion) then raise exception 'FALLA: un operario ve las ubicaciones'; end if;
+  begin
+    insert into servicio_ubicacion (servicio_id, lat, lng, registrado_en) values (v, 0, 0, now() - interval '1 day');
+  exception when others then ok := true;
+  end;
+  if not ok then raise exception 'FALLA: se cambió la ubicación o su hora'; end if;
+  raise notice 'OK: el operario registra la ubicación y no la ve';
+end $$;
+reset role;
+insert into servicios (id, empresa_id, cliente_id, fecha, tipos, creado_en)
+values ('00000000-0000-0000-0000-0000000005e1', 'lafken', '00000000-0000-0000-0000-0000000000c3', '2026-06-02', '{Desinfección}', now() - interval '1 hour');
+set local role authenticated;
+do $$ declare ok boolean := false; begin
+  begin
+    insert into servicio_ubicacion (servicio_id, error) values ('00000000-0000-0000-0000-0000000005e1', 'tarde');
+  exception when others then ok := true;
+  end;
+  if not ok then raise exception 'FALLA: se registró la ubicación de un servicio creado hace 1 hora'; end if;
+  raise notice 'OK: la ubicación solo se registra al crear el servicio';
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);  -- admin
+set local role authenticated;
+do $$ begin
+  if (select registrado_por from servicio_ubicacion where lat = -41.47) is distinct from '00000000-0000-0000-0000-00000000001b' then
+    raise exception 'FALLA: el admin no ve la ubicación con su autor';
+  end if;
+  raise notice 'OK: el admin ve la ubicación';
+end $$;
+reset role;
+
+-- ---------- Comentarios del equipo: admin y jefe escriben; todo el personal de Omega lee ----------
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);  -- operario de Omega
+set local role authenticated;
+do $$ declare ok boolean := false; begin
+  begin
+    insert into equipo_comentarios (equipo_id, texto) values ('eqomega1', 'no debería');
+  exception when others then ok := true;
+  end;
+  if not ok then raise exception 'FALLA: un operario escribió un comentario'; end if;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);  -- jefe de Omega
+set local role authenticated;
+insert into equipo_comentarios (equipo_id, texto, autor, autor_nombre)
+values ('eqomega1', 'Revisar rodamiento', '00000000-0000-0000-0000-00000000000a', 'Otro');
+reset role;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);  -- operario de Omega
+set local role authenticated;
+do $$ declare n int; begin
+  if (select autor from equipo_comentarios where texto = 'Revisar rodamiento') is distinct from '00000000-0000-0000-0000-00000000000b' then
+    raise exception 'FALLA: el autor del comentario se pudo falsificar o el operario no lo ve';
+  end if;
+  delete from equipo_comentarios where texto = 'Revisar rodamiento';
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FALLA: un operario borró un comentario ajeno'; end if;
+  raise notice 'OK: comentarios del equipo';
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000001b', true);  -- operario de Lafken
+set local role authenticated;
+do $$ begin
+  if exists (select 1 from equipo_comentarios) then raise exception 'FALLA: Lafken ve comentarios de equipos de Omega'; end if;
+  raise notice 'OK: otra empresa no ve los comentarios';
+end $$;
+reset role;
+
 rollback;
 \echo 'Todas las pruebas pasaron.'
