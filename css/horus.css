@@ -227,8 +227,6 @@ ul.eventos time { display: block; color: var(--muted); font-size: 12px; }
 #aviso.ver { opacity: 1; }
 #aviso.error { background: var(--bad); color: #fff; }
 
-/* ---------- Etiqueta QR: impresora térmica 58 mm ---------- */
-#etiqueta { display: none; }
 /* ---------- Buscador de Excel ---------- */
 .zona-archivo { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 0; padding: 22px 12px;
   border: 2px dashed var(--line); border-radius: var(--radius); text-align: center; cursor: pointer; color: var(--text); }
@@ -260,19 +258,6 @@ table.tabla-precios td .chip { font-size: 12px; padding: 2px 8px; }
   table.tabla-precios td.pre { grid-area: pre; }
   table.tabla-precios td.var { grid-area: var; text-align: right; }
   table.tabla-precios td.var:empty { display: none; }
-}
-
-@media print {
-  @page { size: 58mm 70mm; margin: 0; }
-  html, body { width: 58mm; margin: 0; padding: 0; background: #fff !important; color: #000 !important; }
-  body > *:not(#etiqueta) { display: none !important; }
-  #etiqueta { display: block; width: 48mm; margin: 0 auto; padding: 2mm 0 4mm; text-align: center;
-    font-family: Arial, Helvetica, sans-serif; color: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  #etiqueta img { width: 40mm; height: 40mm; display: block; margin: 0 auto 1.5mm; image-rendering: pixelated; }
-  #etiqueta .id { font-size: 15pt; font-weight: 900; letter-spacing: .5mm; line-height: 1.1; }
-  #etiqueta .cli { font-size: 10pt; font-weight: 700; line-height: 1.15; margin-top: .8mm; overflow-wrap: anywhere; max-height: 2.4em; overflow: hidden; }
-  #etiqueta .fec { font-size: 9pt; font-weight: 700; margin-top: .8mm; }
-  #etiqueta .emp { font-size: 8pt; font-weight: 700; margin-top: 1mm; }
 }
 
 /* ---------- Permisos en la tabla de usuarios ---------- */

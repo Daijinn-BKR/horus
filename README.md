@@ -147,7 +147,9 @@ En el repositorio de GitHub: **Settings → Secrets and variables → Actions**,
 ## Impresora de etiquetas del taller (3nStar RPT004)
 La RPT004 no imprime bien las imágenes que manda el navegador. En el PC del taller (Linux Mint) corre un
 servicio local (`impresora-taller/`) que recibe la etiqueta desde Horus y la imprime con el QR nativo de la
-impresora, con el logo de Omega. En celulares y otros PC, el botón usa la impresión normal del navegador.
+impresora, con el logo de Omega. Desde el celular u otro PC, el botón deja la etiqueta en Supabase
+(tabla `cola_impresion`) y el servicio del taller la retira cada 3 s y la imprime. Si el PC del taller no
+la retira en 15 s, la app avisa y la etiqueta se descarta (no sale de sorpresa más tarde).
 
 Requisitos: driver POS-80 instalado y cola de CUPS llamada `POS80`. Instalación del servicio (sin sudo, una vez):
 ```bash
@@ -158,6 +160,9 @@ curl -fsSLO $B/logo_etiqueta.bin
 curl -fsSLO $B/instalar.sh
 bash instalar.sh
 ```
+La primera vez, `instalar.sh` crea `~/impresora-taller/nube.json` con una clave nueva para este PC y muestra una
+línea `insert into impresora_claves …`: pégala una vez en Supabase → SQL Editor (antes, corre `schema.sql` actualizado).
+Sin ese paso, el PC sigue imprimiendo lo suyo, pero no recibe las etiquetas del celular.
 
 ## Sala de bombas
 1. En Horus → Administración → Sala de bombas: **Agregar módulo** (ID = `DEVICE_ID`, ej. `sala-bombas-01`), asígnale el cliente y toca **Clave ESP32**: Horus genera una clave al azar y la muestra una vez para copiarla en `DEVICE_KEY` del `config.h`.

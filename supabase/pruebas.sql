@@ -666,5 +666,40 @@ do $$ declare ok boolean := false; begin
   raise notice 'OK: el correo y el RUT del personal se validan';
 end $$;
 
+-- ---------- Cola de impresión: el staff encola solo en su empresa; solo el PC del taller la retira ----------
+insert into impresora_claves values (encode(extensions.digest('clave-taller', 'sha256'), 'hex'));
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000001a', true);  -- jefe de Lafken
+set local role authenticated;
+do $$ declare ok boolean := false; begin
+  begin
+    insert into cola_impresion (empresa_id, datos) values ('omega', '{"qr": "x"}');
+  exception when others then ok := true;
+  end;
+  if not ok then raise exception 'FALLA: un jefe de Lafken encoló una etiqueta de Omega'; end if;
+  raise notice 'OK: no se encola en otra empresa';
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);  -- operario de Omega
+set local role authenticated;
+insert into cola_impresion (empresa_id, datos) values ('omega', '{"qr": "https://x/#/e/eqomega1"}');
+reset role;
+insert into cola_impresion (empresa_id, datos, creado_en) values ('omega', '{"qr": "viejo"}', now() - interval '5 minutes');
+select set_config('request.jwt.claim.sub', '', true);
+set local role anon;
+do $$ declare ok boolean := false; r jsonb[]; begin
+  begin
+    perform tomar_impresiones('otra-clave');
+  exception when others then ok := true;
+  end;
+  if not ok then raise exception 'FALLA: se retiró la cola con una clave inválida'; end if;
+  r := array(select tomar_impresiones('clave-taller'));
+  if r is distinct from array['{"qr": "https://x/#/e/eqomega1"}'::jsonb] then
+    raise exception 'FALLA: tomar_impresiones devolvió %', r;
+  end if;
+  if cardinality(array(select tomar_impresiones('clave-taller'))) <> 0 then raise exception 'FALLA: la cola no quedó vacía'; end if;
+  raise notice 'OK: el PC del taller retira solo las etiquetas recientes, una vez';
+end $$;
+reset role;
+
 rollback;
 \echo 'Todas las pruebas pasaron.'

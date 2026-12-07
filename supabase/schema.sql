@@ -2142,4 +2142,35 @@ create policy "pc_crear"  on personal_contacto for insert to authenticated with 
 create policy "pc_editar" on personal_contacto for update to authenticated using (es_admin()) with check (es_admin());
 create policy "pc_borrar" on personal_contacto for delete to authenticated using (es_admin());
 
+-- =====================================================================
+--  Cola de impresión: desde el celular, la etiqueta QR se deja aquí y el servicio del PC del taller
+--  (impresora-taller/servidor.py) la retira con tomar_impresiones() y la imprime.
+-- =====================================================================
+create table if not exists cola_impresion (
+  id          bigint generated always as identity primary key,
+  empresa_id  text not null references empresas(id),
+  datos       jsonb not null check (jsonb_typeof(datos) = 'object' and octet_length(datos::text) <= 2000),
+  creado_en   timestamptz not null default now()
+);
+-- Hash sha256 de la clave del PC del taller (la clave nunca sale de ese PC; la tabla no se lee desde la app)
+create table if not exists impresora_claves (clave_hash text primary key);
+call horus_preparar_rls(array['cola_impresion','impresora_claves']);
+create policy "cola_ver"    on cola_impresion for select to authenticated using (es_staff(empresa_id));
+create policy "cola_crear"  on cola_impresion for insert to authenticated with check (es_staff(empresa_id));
+create policy "cola_borrar" on cola_impresion for delete to authenticated using (es_staff(empresa_id));
+
+create or replace function tomar_impresiones(p_clave text) returns setof jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  if not exists (select 1 from impresora_claves
+                  where clave_hash = encode(digest(coalesce(p_clave, ''), 'sha256'), 'hex')) then
+    raise exception 'Clave de impresora inválida' using errcode = '28000';
+  end if;
+  -- Lo que quedó de cuando el PC estaba apagado no se imprime de sorpresa después
+  delete from cola_impresion where creado_en < now() - interval '1 minute';
+  return query delete from cola_impresion returning datos;
+end $$;
+revoke all on function tomar_impresiones(text) from public;
+grant execute on function tomar_impresiones(text) to anon;
+
 notify pgrst, 'reload schema';

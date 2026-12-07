@@ -345,28 +345,46 @@ async function subirArchivos(e, files, tipo) {
   if ($("#fotos")) cargarMedios(e.id);
 }
 
-// Impresora del taller (3nStar RPT004): servicio local impresora-taller/ que imprime con el QR
-// nativo de la impresora. Si no está instalado (celular, otro PC), se usa window.print().
+// Impresora del taller (3nStar RPT004): servicio impresora-taller/ en el PC del taller, que imprime con el QR
+// nativo de la impresora. En ese PC se le habla directo; desde el celular u otro PC, por la cola en Supabase.
 const IMPRESORA_LOCAL = "http://127.0.0.1:9101";
 // Misma clave que usaba Control Equipos (mismo dominio): el PC del taller ya queda reconocido.
 const marcaLocal = () => { try { localStorage.setItem("impresora_local", "1"); } catch (_) {} };
 const esPcTaller = () => { try { return localStorage.getItem("impresora_local") === "1"; } catch (_) { return false; } };
 
+const datosEtiqueta = (e) => ({
+  qr: linkEquipo(e.id),
+  id: e.id,
+  cliente: e.clientes?.nombre || "",
+  fecha: fechaHora(e.creado_en),
+  empresa: (H.empresa?.nombre || "").toUpperCase(),
+  copias: 1,
+});
+
 async function imprimirLocal(e) {
   const r = await fetch(IMPRESORA_LOCAL + "/imprimir", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      qr: linkEquipo(e.id),
-      id: e.id,
-      cliente: e.clientes?.nombre || "",
-      fecha: fechaHora(e.creado_en),
-      empresa: (H.empresa?.nombre || "").toUpperCase(),
-      copias: 1,
-    }),
+    body: JSON.stringify(datosEtiqueta(e)),
     signal: AbortSignal.timeout(6000),
   });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "error " + r.status);
+}
+
+// Deja la etiqueta en la cola y espera hasta 15 s a que el PC del taller la retire.
+async function imprimirNube(e) {
+  const { data, error } = await sb.from("cola_impresion")
+    .insert({ empresa_id: e.empresa_id, datos: datosEtiqueta(e) }).select("id").single();
+  if (error) { aviso(msgError(error), true); return; }
+  aviso("Enviando a la impresora del taller…");
+  for (let i = 0; i < 10; i++) {
+    await new Promise((ok) => setTimeout(ok, 1500));
+    const { data: q, error: err } = await sb.from("cola_impresion").select("id").eq("id", data.id).maybeSingle();
+    if (!err && !q) { aviso("Etiqueta impresa en el taller."); return; }
+  }
+  // Se saca de la cola para que no salga de sorpresa cuando se encienda el PC
+  await sb.from("cola_impresion").delete().eq("id", data.id);
+  aviso("La impresora del taller no respondió. ¿Está encendido el PC del taller?", true);
 }
 
 async function imprimirEtiqueta(e) {
@@ -376,23 +394,9 @@ async function imprimirEtiqueta(e) {
     aviso("Etiqueta enviada a la impresora.");
     return;
   } catch (_) {
-    // En el PC del taller no se cae a window.print(): la RPT004 imprimiría basura.
     if (esPcTaller()) { aviso("La impresora del taller no responde. ¿Está encendida y con papel?", true); return; }
   }
-  const et = $("#etiqueta");
-  let src;
-  try { src = await qrImagen(linkEquipo(e.id), 480, 2); }
-  catch { aviso("No se pudo generar el código QR (¿sin internet?).", true); return; }
-  et.innerHTML = `
-    <img alt="" src="${src}">
-    <div class="id">${esc(e.id)}</div>
-    ${e.clientes?.nombre ? `<div class="cli">${esc(e.clientes.nombre)}</div>` : ""}
-    <div class="fec">Ingreso: ${esc(fechaHora(e.creado_en))}</div>
-    <div class="emp">${esc((H.empresa?.nombre || "").toUpperCase())}</div>`;
-  const img = $("img", et);
-  const lanzar = () => setTimeout(() => window.print(), 100);
-  if (img.complete) lanzar();
-  else img.onload = lanzar;
+  await imprimirNube(e);
 }
 
 async function eliminarEquipo(e) {

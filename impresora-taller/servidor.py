@@ -6,11 +6,16 @@ Corre en el PC del taller y escucha SOLO en 127.0.0.1:9101.
 La página (Horus o Control Equipos) le manda los datos de la etiqueta y este servicio
 imprime el QR con el comando QR nativo de la impresora (ESC/POS), enviándolo
 directo a la cola de CUPS en modo "raw" (sin pasar por el driver de imagen).
+Además, si existe nube.json, retira cada 3 s las etiquetas que se mandan desde el celular
+(tabla cola_impresion de Supabase, función tomar_impresiones).
 """
 import json
 import subprocess
 import sys
 import textwrap
+import threading
+import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -113,6 +118,37 @@ def enviar(datos):
         raise RuntimeError(r.stderr.decode(errors="replace").strip() or "lp falló")
 
 
+def imprimir(d):
+    copias = max(1, min(MAX_COPIAS, int(d.get("copias") or 1)))
+    enviar(etiqueta(d) * copias)
+
+
+def escuchar_nube():
+    """Imprime las etiquetas que llegan por Supabase (desde el celular). Sin nube.json no hace nada."""
+    try:
+        cfg = json.loads(Path(__file__).with_name("nube.json").read_text())
+        req = urllib.request.Request(
+            cfg["url"].rstrip("/") + "/rest/v1/rpc/tomar_impresiones",
+            data=json.dumps({"p_clave": cfg["clave_impresora"]}).encode(),
+            headers={"apikey": cfg["clave_anon"], "Authorization": "Bearer " + cfg["clave_anon"],
+                     "Content-Type": "application/json"})
+    except (OSError, ValueError, KeyError) as e:
+        sys.stderr.write("Sin impresión desde el celular (nube.json): %s\n" % e)
+        return
+    while True:
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                for d in json.load(r):
+                    try:
+                        imprimir(d)
+                    except Exception as e:
+                        sys.stderr.write("No se pudo imprimir la etiqueta de la nube: %s\n" % e)
+        except Exception as e:  # sin internet, Supabase caído, clave mala: se reintenta
+            sys.stderr.write("Cola de impresión: %s\n" % e)
+            time.sleep(27)
+        time.sleep(3)
+
+
 class Manejador(BaseHTTPRequestHandler):
     server_version = "QRTaller/1.0"
 
@@ -170,9 +206,7 @@ class Manejador(BaseHTTPRequestHandler):
             largo = int(self.headers.get("Content-Length") or 0)
             if largo <= 0 or largo > 4096:
                 raise ValueError("tamaño inválido")
-            d = json.loads(self.rfile.read(largo))
-            copias = max(1, min(MAX_COPIAS, int(d.get("copias") or 1)))
-            enviar(etiqueta(d) * copias)
+            imprimir(json.loads(self.rfile.read(largo)))
         except (ValueError, KeyError, TypeError) as e:
             return self._responder(400, {"ok": False, "error": str(e)})
         except Exception as e:
@@ -181,4 +215,5 @@ class Manejador(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    threading.Thread(target=escuchar_nube, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", PUERTO), Manejador).serve_forever()
