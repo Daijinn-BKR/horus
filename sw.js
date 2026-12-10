@@ -1,6 +1,6 @@
 // Service worker: permite instalar Horus como app (celular y Windows) y abrirla sin señal.
 // Los datos (Supabase) nunca se guardan aquí: siempre se piden en línea.
-const CACHE = "horus-v49";
+const CACHE = "horus-v50";
 // La librería de Supabase viene de un CDN y sin ella Horus no abre. La versión está fija en la URL, así que no cambia.
 const SUPABASE_JS = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.min.js";
 const BASE = [

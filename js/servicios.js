@@ -133,9 +133,18 @@ async function pintarPendientes() {
   };
 }
 
+// Personal de la empresa. Con señal deja una copia en el celular, para poder registrar servicios sin señal.
+async function personalEmpresa() {
+  const r = await siHaySenal(sb.from("personal").select("*").eq("empresa_id", H.empresa.id).order("nombre"));
+  if (esErrorDeRed(r)) return leerCopia("personal:" + H.empresa.id) || [];
+  if (r.data) guardarCopia("personal:" + H.empresa.id, r.data);
+  return r.data || [];
+}
+
 // ---------- Lista (personal) ----------
 async function lista() {
   cargando();
+  personalEmpresa(); // solo deja la copia lista (la lista no la usa)
   const clientes = await clientesEmpresa();
   const tipos = opcionesServicio();
   vista(`
@@ -272,13 +281,11 @@ async function formulario(id, desde = null) {
   }
   const [clientes, pers, arch] = await Promise.all([
     clientesEmpresa(),
-    siHaySenal(sb.from("personal").select("*").eq("empresa_id", H.empresa.id).order("nombre")),
+    personalEmpresa(),
     id ? sb.from("servicio_archivos").select("*").eq("servicio_id", id).order("creado_en") : { data: [] },
   ]);
   let archivos = arch.data || [];
-  if (esErrorDeRed(pers)) pers.data = leerCopia("personal:" + H.empresa.id);
-  else if (pers.data) guardarCopia("personal:" + H.empresa.id, pers.data);
-  const personal = (pers.data || []).filter((p) => p.activo || s.ops.includes(p.id));
+  const personal = pers.filter((p) => p.activo || s.ops.includes(p.id));
   // En un servicio nuevo, quien lo registra aparece marcado si está vinculado a Personal
   const marcados = id || desde ? s.ops : personal.filter((p) => p.activo && p.usuario_id === H.usuario.id).map((p) => p.id);
   const tipos = [...new Set([...opcionesServicio(), ...s.tipos])];
