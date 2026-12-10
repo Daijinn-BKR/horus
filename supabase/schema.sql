@@ -1650,9 +1650,13 @@ declare v_id uuid := p_id;
 begin
   if coalesce(cardinality(p_personal), 0) = 0 then raise exception 'Selecciona al menos una persona'; end if;
   if v_id is null then
-    insert into servicios (empresa_id, cliente_id, fecha, tipos, otros_detalle, observaciones, iv, visitas, visita, serie_id,
+    -- El celular puede mandar el id (servicio guardado sin señal). Si ya llegó antes (se cortó la señal
+    -- justo después de guardarlo), no se repite: todo se guardó junto en esa vez.
+    v_id := coalesce(nullif(p_datos->>'id', '')::uuid, gen_random_uuid());
+    if exists (select 1 from servicios where id = v_id) then return v_id; end if;
+    insert into servicios (id, empresa_id, cliente_id, fecha, tipos, otros_detalle, observaciones, iv, visitas, visita, serie_id,
                            sanitizacion_id, estanques, csi, pegajosas_agregadas, pegajosas_quitadas, proxima_fecha)
-    values (p_datos->>'empresa_id', (p_datos->>'cliente_id')::uuid, (p_datos->>'fecha')::date, v_tipos,
+    values (v_id, p_datos->>'empresa_id', (p_datos->>'cliente_id')::uuid, (p_datos->>'fecha')::date, v_tipos,
             nullif(trim(coalesce(p_datos->>'otros_detalle', '')), ''), nullif(trim(coalesce(p_datos->>'observaciones', '')), ''),
             nullif(trim(coalesce(p_datos->>'iv', '')), ''), coalesce((p_datos->>'visitas')::int, 1),
             coalesce((p_datos->>'visita')::int, 1), nullif(p_datos->>'serie_id', '')::uuid,
@@ -1660,8 +1664,7 @@ begin
             nullif(trim(coalesce(p_datos->>'csi', '')), ''),
             coalesce(nullif(p_datos->>'pegajosas_agregadas', '')::int, 0), coalesce(nullif(p_datos->>'pegajosas_quitadas', '')::int, 0),
             case when coalesce((p_datos->>'visita')::int, 1) < coalesce((p_datos->>'visitas')::int, 1)
-                 then dia_habil(nullif(p_datos->>'proxima_fecha', '')::date) end)
-    returning id into v_id;
+                 then dia_habil(nullif(p_datos->>'proxima_fecha', '')::date) end);
   else
     update servicios set
       cliente_id = (p_datos->>'cliente_id')::uuid, fecha = (p_datos->>'fecha')::date, tipos = v_tipos,

@@ -172,6 +172,16 @@ do $$ declare v uuid; begin
     raise exception 'FALLA: srv_guardar aceptó un IV inválido';
   exception when check_violation then null;
   end;
+  -- Enviado desde el celular sin señal: con el mismo id, el reenvío no lo duplica
+  for i in 1..2 loop
+    if srv_guardar(null, '{"id":"00000000-0000-0000-0000-00000000f001","empresa_id":"lafken","cliente_id":"00000000-0000-0000-0000-0000000000c3",
+                           "fecha":"2026-01-13","tipos":["Desratización"],"iv":"5555"}', array['00000000-0000-0000-0000-0000000000e1']::uuid[])
+       <> '00000000-0000-0000-0000-00000000f001' then raise exception 'FALLA: srv_guardar no usó el id enviado'; end if;
+  end loop;
+  if (select count(*) from servicios where id = '00000000-0000-0000-0000-00000000f001') <> 1
+     or (select count(*) from servicio_personal where servicio_id = '00000000-0000-0000-0000-00000000f001') <> 1 then
+    raise exception 'FALLA: reenviar un servicio con el mismo id lo duplicó';
+  end if;
   raise notice 'OK: srv_guardar';
 end $$;
 

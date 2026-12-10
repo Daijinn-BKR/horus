@@ -2,9 +2,11 @@
 import {
   sb, H, $, $$, esc, aviso, msgError, vista, cargando, fecha, hoy, descargarCSV,
   clientesEmpresa, nombreCSV, checksPersonal, fotosPersonal, campoCliente, activarCampoCliente, clienteElegido, opcionesServicio, esAdmin, esCliente,
+  esErrorDeRed, guardarCopia, leerCopia, alSalirDeVista, siHaySenal,
 } from "./nucleo.js";
 import { subirMedios, pintarMedios, borrarMedio } from "./medios.js";
 import { olvidarAvisos, sumar, habil } from "./calendario.js";
+import { pendientes, guardarPendiente, quitarPendiente, pedirGuardadoPersistente } from "./cola.js";
 
 export const rutas = [
   { patron: /^#\/servicios$/, modulo: "servicios", render: () => (esCliente() ? listaCliente() : lista()) },
@@ -33,6 +35,104 @@ const ubicacionTxt = (u) => !u ? "" : u.lat != null
   ? `<div class="muted small">Ubicación al registrar: <a href="https://www.google.com/maps?q=${u.lat},${u.lng}" target="_blank" rel="noopener">ver en el mapa</a>${u.precision_m != null ? ` (±${u.precision_m} m)` : ""}</div>`
   : `<div class="muted small">Sin ubicación al registrar: ${esc(u.error)}</div>`;
 
+// ---------- Servicios guardados sin señal ----------
+// Un servicio nuevo se guarda primero en el celular y después se envía. Sin señal queda pendiente y se envía solo
+// cuando vuelve internet (al abrir Horus, al volver la conexión, cada minuto o con "Enviar ahora").
+const hayRed = async () => !esErrorDeRed(await sb.from("empresas").select("id").limit(1));
+const misPendientes = async () => (await pendientes()).filter((x) => x.usuario === H.usuario?.id);
+const enCurso = new Set(); // ids que se están enviando ahora (el formulario y el envío automático no se pisan)
+
+// Envía un servicio pendiente paso a paso, anotando cada paso en el celular. Devuelve:
+// "ok" (enviado; it.fallidos = archivos que el servidor rechazó) · "red" (sin señal: sigue pendiente) · "error" (el servidor rechazó el servicio)
+async function enviarPendiente(it) {
+  const anotar = () => guardarPendiente(it).catch(() => {});
+  if (!it.enviado) {
+    const r = await siHaySenal(sb.rpc("srv_guardar", { p_id: null, p_datos: { ...it.fila, id: it.id }, p_personal: it.ops }));
+    if (esErrorDeRed(r)) return "red";
+    if (r.error) { it.error = msgError(r.error); await anotar(); return "error"; }
+    it.enviado = true; delete it.error; await anotar();
+    olvidarAvisos(); // la próxima visita del calendario puede haber cambiado
+  }
+  // Si no se pudo guardar la ubicación, el servicio igual queda registrado
+  if (it.ubic) {
+    if (esErrorDeRed(await sb.from("servicio_ubicacion").insert({ servicio_id: it.id, ...it.ubic }))) return "red";
+    it.ubic = null; await anotar();
+  }
+  while (it.archivos.length) {
+    const a = it.archivos[0];
+    const ok = await subirMedios({ bucket: "servicios", carpeta: a.tipo === "foto" ? it.empresa : `${it.empresa}/${it.id}`,
+      files: [a.file], tipo: a.tipo,
+      registrar: (ruta, t) => (a.tipo === "foto" ? sb.from("servicios").update({ foto: ruta }).eq("id", it.id)
+        : sb.from("servicio_archivos").insert({ servicio_id: it.id, ruta, tipo: t })) });
+    if (!ok) {
+      if (!(await hayRed())) return "red";
+      it.fallidos = (it.fallidos || 0) + 1; // con señal y aun así rechazado (formato, tamaño): no se reintenta
+    }
+    it.archivos.shift(); await anotar();
+  }
+  await quitarPendiente(it.id).catch(() => {});
+  return "ok";
+}
+
+// Envía los pendientes de este usuario. todos=false: salta los que el servidor ya rechazó (se reintentan con "Enviar ahora").
+let enviando = false;
+export async function enviarPendientes({ todos = false } = {}) {
+  if (enviando || !H.usuario || !navigator.onLine) return;
+  enviando = true;
+  try {
+    const lista = (await misPendientes()).filter((x) => !enCurso.has(x.id) && (todos || !x.error)).sort((a, b) => a.creado - b.creado);
+    if (!lista.length) return;
+    const { data } = await sb.auth.getSession(); // renueva la sesión vencida; si aún no hay señal, se espera
+    if (!data.session) return;
+    let enviados = 0, fallidos = 0, rechazados = 0;
+    for (const it of lista) {
+      enCurso.add(it.id);
+      const r = await enviarPendiente(it).finally(() => enCurso.delete(it.id));
+      if (r === "red") break;
+      if (r === "error") rechazados++;
+      else { enviados++; fallidos += it.fallidos || 0; }
+    }
+    if (enviados || rechazados) aviso([
+      enviados && `${plural(enviados, "servicio guardado sin señal ya se envió", "servicios guardados sin señal ya se enviaron")}.`,
+      fallidos && `${plural(fallidos, "archivo no se pudo subir", "archivos no se pudieron subir")}: agrégalos editando el servicio.`,
+      rechazados && `${plural(rechazados, "servicio no se pudo enviar", "servicios no se pudieron enviar")}: revisa “Por enviar” en Servicios.`,
+    ].filter(Boolean).join(" "), !!(fallidos || rechazados));
+    document.dispatchEvent(new Event("horus-pendientes"));
+  } finally { enviando = false; }
+}
+
+// Panel "Por enviar" arriba de la lista de servicios
+async function pintarPendientes() {
+  const l = (await misPendientes()).filter((x) => x.empresa === H.empresa?.id).sort((a, b) => a.creado - b.creado);
+  const c = $("#pend");
+  if (!c) return;
+  c.innerHTML = !l.length ? "" : `<div class="panel">
+    <h2>Por enviar <span class="chip mal">${l.length}</span></h2>
+    <p class="muted small">Se guardaron en este celular sin señal y se envían solos cuando hay internet.
+      No borres los datos del navegador hasta que se envíen.</p>
+    ${l.map((x) => `<div class="tarjeta"><div class="t-top"><div><strong>${esc(x.cliente)}</strong>
+        <div class="muted small">${fecha(x.fila.fecha)} · IV ${esc(x.fila.iv)}${x.enviado ? " · datos ya enviados" : ""}${x.archivos.length
+          ? " · " + plural(x.archivos.length, "archivo por subir", "archivos por subir") : ""}</div></div>
+        <button type="button" class="peligro chico" data-descartar="${x.id}">Descartar</button></div>
+      ${x.error ? `<p class="error-txt">No se pudo enviar: ${esc(x.error)}</p>` : ""}</div>`).join("")}
+    <div class="acciones" style="margin:8px 0 0"><button type="button" class="primary" id="pend-enviar">Enviar ahora</button></div></div>`;
+  $$("[data-descartar]", c).forEach((b) => (b.onclick = async () => {
+    const x = l.find((y) => y.id === b.dataset.descartar);
+    if (!confirm(x.enviado ? "Los datos de este servicio ya están en el servidor. ¿Descartar los archivos que faltan por subir?"
+      : "¿Descartar este servicio? Se pierde todo lo que se registró sin señal.")) return;
+    await quitarPendiente(x.id).catch(() => {});
+    pintarPendientes();
+  }));
+  const bEnviar = $("#pend-enviar", c);
+  if (bEnviar) bEnviar.onclick = async () => {
+    if (!navigator.onLine) return aviso("Todavía no hay señal. Se enviarán solos cuando vuelva.", true);
+    bEnviar.disabled = true;
+    aviso("Enviando…");
+    await enviarPendientes({ todos: true });
+    pintarPendientes();
+  };
+}
+
 // ---------- Lista (personal) ----------
 async function lista() {
   cargando();
@@ -44,6 +144,7 @@ async function lista() {
       <a class="btn" href="#/servicios/calendario">Calendario</a>
       <button id="btn-csv">Exportar CSV</button>
     </div>
+    <div id="pend"></div>
     <div class="panel filtros">
       <div><label for="h-cli">Cliente</label><select id="h-cli"><option value="">Todos</option>
         ${clientes.map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("")}</select></div>
@@ -66,8 +167,13 @@ async function lista() {
     if ($("#h-tipo").value) q = q.contains("tipos", [$("#h-tipo").value]);
     if ($("#h-desde").value) q = q.gte("fecha", $("#h-desde").value);
     if ($("#h-hasta").value) q = q.lte("fecha", $("#h-hasta").value);
-    const [{ data, error }, peg] = await Promise.all([q, sb.rpc("pegajosas_por_cliente", { p_empresa: H.empresa.id })]);
-    if (error) { $("#lista").innerHTML = `<p class="vacio">${esc(msgError(error))}</p>`; return; }
+    const [res, peg, pend] = await Promise.all([siHaySenal(q), siHaySenal(sb.rpc("pegajosas_por_cliente", { p_empresa: H.empresa.id })), misPendientes()]);
+    // Sin señal: la última lista que se cargó en este celular (sin filtros), para poder iniciar la siguiente visita
+    const sinRed = esErrorDeRed(res), filtrada = ["#h-cli", "#h-tipo", "#h-desde", "#h-hasta"].some((x) => $(x).value);
+    const data = sinRed ? leerCopia("servicios:" + H.empresa.id) : res.data;
+    if (!$("#lista")) return;
+    if (!data) { $("#lista").innerHTML = `<p class="vacio">${esc(sinRed ? "Sin señal: no se puede cargar la lista." : msgError(res.error))}</p>`; return; }
+    if (!sinRed && !filtrada) guardarCopia("servicios:" + H.empresa.id, data);
     totalPeg = Object.fromEntries((peg.data || []).map((x) => [x.cliente_id, x.total]));
     // Terminados hace más de 1 mes: la última visita de la serie es la final (N de N) y tiene más de 1 mes. Se ven con "Ver todos".
     const limite = sumar(hoy(), -1, "meses"), ultima = {};
@@ -79,20 +185,21 @@ async function lista() {
     // URLs firmadas de las fotos (bucket privado)
     const fotos = {};
     const rutas = visibles.flatMap((s) => [s.foto_obs, s.foto].filter(Boolean));
-    if (rutas.length) {
+    if (rutas.length && !sinRed) {
       const f = await sb.storage.from("servicios").createSignedUrls(rutas, 3600);
       (f.data || []).forEach((d) => { if (d.signedUrl) fotos[d.path] = d.signedUrl; });
     }
     if (!$("#lista")) return; // cambió de pantalla mientras cargaba
     // Visitas que ya existen, para saber si falta iniciar la siguiente
-    const hechas = new Set(data.map((s) => serie(s) + ":" + s.visita));
+    const hechas = new Set([...data, ...pend.map((p) => ({ ...p.fila, id: p.id }))].map((s) => serie(s) + ":" + s.visita));
     const falta = (s) => s.visita < s.visitas && !hechas.has(serie(s) + ":" + (s.visita + 1));
     const archivos = (s) => {
       const nv = s.servicio_archivos.filter((x) => x.tipo === "video").length, na = s.servicio_archivos.length - nv;
       return nv || na ? `<div class="muted small">${[nv && plural(nv, "video", "videos"), na && plural(na, "audio", "audios")].filter(Boolean).join(" · ")}
         · <a href="#/servicios/${s.id}/editar">ver</a></div>` : "";
     };
-    $("#conteo").textContent = `${plural(visibles.length, "servicio", "servicios")}${data.length === 300 ? " (máximo mostrado)" : ""}`
+    $("#conteo").textContent = (sinRed ? "Sin señal: es la última lista guardada en este celular. " : "")
+      + `${plural(visibles.length, "servicio", "servicios")}${data.length === 300 ? " (máximo mostrado)" : ""}`
       + (ocultos ? ` · ${ocultos} oculto${ocultos === 1 ? "" : "s"} por estar terminado${ocultos === 1 ? "" : "s"} hace más de 1 mes (marca “Ver todos”)` : "");
     $("#lista").innerHTML = visibles.length ? visibles.map((s) => `
       <div class="tarjeta">
@@ -129,6 +236,10 @@ async function lista() {
     }));
   };
   ["#h-cli", "#h-tipo", "#h-desde", "#h-hasta", "#h-todos"].forEach((s) => ($(s).onchange = cargar));
+  const alEnviar = () => { pintarPendientes(); cargar(); };
+  document.addEventListener("horus-pendientes", alEnviar);
+  alSalirDeVista(() => document.removeEventListener("horus-pendientes", alEnviar));
+  pintarPendientes();
   $("#btn-csv").onclick = () => descargarCSV(nombreCSV("servicios", "h"),
     ["Fecha", "IV", "CSI", "Visita", "Próxima visita", "Cliente", "Tipos", "Otros", "Personal",
       "Pegajosas agregadas", "Pegajosas quitadas", "Pegajosas del cliente", "Observaciones internas"],
@@ -144,8 +255,15 @@ async function formulario(id, desde = null) {
   let s = { cliente_id: "", fecha: hoy(), tipos: [], otros_detalle: "", observaciones: "", ops: [], iv: "", visita: 1, visitas: 1, serie_id: null,
     foto: null, pegajosas_agregadas: 0, pegajosas_quitadas: 0, proxima_fecha: null };
   if (id || desde) {
-    const { data, error } = await sb.from("servicios").select("*, servicio_personal(personal_id)").eq("id", id || desde).maybeSingle();
-    if (error || !data) { vista(`<a href="#/servicios" class="volver">← Servicios</a><p class="vacio">No se encontró el servicio.</p>`); return; }
+    const r = await siHaySenal(sb.from("servicios").select("*, servicio_personal(personal_id)").eq("id", id || desde).maybeSingle());
+    // Sin señal se puede iniciar la siguiente visita con la última lista guardada; editar necesita internet
+    const sinRed = esErrorDeRed(r);
+    const data = sinRed && desde ? (leerCopia("servicios:" + H.empresa.id) || []).find((x) => x.id === desde) : r.data;
+    if (!data) {
+      vista(`<a href="#/servicios" class="volver">← Servicios</a><p class="vacio">${sinRed
+        ? "Sin señal: para editar un servicio necesitas internet." : "No se encontró el servicio."}</p>`);
+      return;
+    }
     s = { ...data, ops: data.servicio_personal.map((x) => x.personal_id) };
     // Siguiente visita: mismo cliente, servicio y personal, en la fecha que se programó; lo demás nuevo. SEAP ya no se ofrece.
     if (desde) s = { ...s, id: undefined, fecha: data.proxima_fecha || hoy(), iv: "", csi: "", observaciones: "", foto: null, foto_obs: null,
@@ -154,10 +272,12 @@ async function formulario(id, desde = null) {
   }
   const [clientes, pers, arch] = await Promise.all([
     clientesEmpresa(),
-    sb.from("personal").select("*").eq("empresa_id", H.empresa.id).order("nombre"),
+    siHaySenal(sb.from("personal").select("*").eq("empresa_id", H.empresa.id).order("nombre")),
     id ? sb.from("servicio_archivos").select("*").eq("servicio_id", id).order("creado_en") : { data: [] },
   ]);
   let archivos = arch.data || [];
+  if (esErrorDeRed(pers)) pers.data = leerCopia("personal:" + H.empresa.id);
+  else if (pers.data) guardarCopia("personal:" + H.empresa.id, pers.data);
   const personal = (pers.data || []).filter((p) => p.activo || s.ops.includes(p.id));
   // En un servicio nuevo, quien lo registra aparece marcado si está vinculado a Personal
   const marcados = id || desde ? s.ops : personal.filter((p) => p.activo && p.usuario_id === H.usuario.id).map((p) => p.id);
@@ -240,7 +360,7 @@ async function formulario(id, desde = null) {
     if (cid) {
       let q = sb.from("servicios").select("pegajosas_agregadas, pegajosas_quitadas").eq("cliente_id", cid);
       if (id) q = q.neq("id", id);
-      const { data, error } = await q;
+      const { data, error } = await siHaySenal(q);
       if (!$("#f-peg-total") || $("#f-cliente").dataset.id !== cid) return; // cambió de pantalla o de cliente
       if (!error) previo = data.reduce((t, x) => t + x.pegajosas_agregadas - x.pegajosas_quitadas, 0);
     }
@@ -369,24 +489,53 @@ async function formulario(id, desde = null) {
     if (!id) Object.assign(fila, { empresa_id: H.empresa.id, visita: s.visita, serie_id: s.serie_id });
     const btn = $("#btn-guardar");
     btn.disabled = true;
-    // Ubicación del personal al crear (no del admin, que suele registrar desde la oficina). Se pide mientras se guarda.
-    const ubic = !id && !esAdmin() ? ubicacionActual() : null;
-    // El servicio y su personal se guardan juntos: si algo falla, no queda nada a medias
-    const r = await sb.rpc("srv_guardar", { p_id: id || null, p_datos: fila, p_personal: ops });
-    if (r.error) { btn.disabled = false; return aviso("Error al guardar: " + msgError(r.error), true); }
-    const sid = r.data;
-    // Si no se pudo guardar la ubicación, el servicio igual queda registrado
-    if (ubic) await sb.from("servicio_ubicacion").insert({ servicio_id: sid, ...(await ubic) });
-    olvidarAvisos(); // la próxima visita del calendario puede haber cambiado
     // Archivos: si alguno no se sube, el servicio ya quedó guardado y se abre para volver a agregarlo
-    const reabrir = () => {
+    const reabrir = (sid) => {
       const destino = `#/servicios/${sid}/editar`;
       if (location.hash === destino) formulario(sid); else location.hash = destino;
     };
+    if (!id) {
+      // Nuevo: primero queda en el celular (con archivos y ubicación) y después se envía. Sin señal, se envía solo más tarde.
+      aviso(esAdmin() ? "Guardando…" : "Guardando y tomando tu ubicación…");
+      const it = { id: crypto.randomUUID(), usuario: H.usuario.id, empresa: H.empresa.id, creado: Date.now(),
+        cliente: $("#f-cliente").value, fila, ops, archivos: [
+          ...(elegidas.foto ? [{ file: elegidas.foto, tipo: "foto" }] : []),
+          ...videos.map((file) => ({ file, tipo: "video" })), ...audios.map((a) => ({ file: a.file, tipo: "audio" }))],
+        // Ubicación del personal (no del admin, que suele registrar desde la oficina). El GPS funciona sin internet.
+        ubic: esAdmin() ? null : await ubicacionActual() };
+      enCurso.add(it.id);
+      let enCelular = true;
+      try { await guardarPendiente(it); pedirGuardadoPersistente(); } catch { enCelular = false; }
+      const res = await enviarPendiente(it).finally(() => enCurso.delete(it.id));
+      if (res === "error") {
+        await quitarPendiente(it.id).catch(() => {});
+        btn.disabled = false;
+        return aviso("Error al guardar: " + it.error, true);
+      }
+      if (res === "red") {
+        if (!enCelular) { btn.disabled = false; return aviso("Sin señal, y no se pudo guardar en el celular. Inténtalo cuando tengas internet.", true); }
+        aviso(it.enviado ? "El servicio se registró; los archivos quedaron en este celular y se subirán solos cuando haya señal."
+          : "Sin señal: el servicio quedó guardado en este celular y se enviará solo cuando vuelva internet.");
+        location.hash = "#/servicios";
+        return;
+      }
+      if (it.fallidos) {
+        aviso(`El servicio quedó guardado, pero no se ${it.fallidos === 1 ? "subió 1 archivo" : `subieron ${it.fallidos} archivos`}. Vuelve a agregarlo${it.fallidos === 1 ? "" : "s"}.`, true);
+        return reabrir(it.id);
+      }
+      aviso("Servicio registrado.");
+      location.hash = "#/servicios";
+      return;
+    }
+    // Editar: necesita internet. El servicio y su personal se guardan juntos: si algo falla, no queda nada a medias
+    const r = await sb.rpc("srv_guardar", { p_id: id, p_datos: fila, p_personal: ops });
+    if (r.error) { btn.disabled = false; return aviso("Error al guardar: " + msgError(r.error), true); }
+    const sid = r.data;
+    olvidarAvisos(); // la próxima visita del calendario puede haber cambiado
     if (elegidas.foto) {
       const ok = await subirMedios({ bucket: "servicios", carpeta: H.empresa.id, files: [elegidas.foto], tipo: "foto",
         registrar: (ruta) => sb.from("servicios").update({ foto: ruta }).eq("id", sid) });
-      if (!ok) return reabrir();
+      if (!ok) return reabrir(sid);
       // shortcut: la foto anterior solo se borra si la subió este usuario o es admin; si no, queda sin uso en el bucket
       if (s.foto) await sb.storage.from("servicios").remove([s.foto]);
     }
@@ -395,7 +544,7 @@ async function formulario(id, desde = null) {
     let faltan = 0;
     if (videos.length) faltan += videos.length - await subirMedios({ bucket: "servicios", carpeta, files: videos, tipo: "video", registrar });
     if (audios.length) faltan += audios.length - await subirMedios({ bucket: "servicios", carpeta, files: audios.map((a) => a.file), tipo: "audio", registrar });
-    if (faltan) { aviso(`El servicio quedó guardado, pero no se ${faltan === 1 ? "subió 1 archivo" : `subieron ${faltan} archivos`}. Vuelve a agregarlo${faltan === 1 ? "" : "s"}.`, true); return reabrir(); }
+    if (faltan) { aviso(`El servicio quedó guardado, pero no se ${faltan === 1 ? "subió 1 archivo" : `subieron ${faltan} archivos`}. Vuelve a agregarlo${faltan === 1 ? "" : "s"}.`, true); return reabrir(sid); }
     aviso(id ? "Cambios guardados." : "Servicio registrado.");
     location.hash = "#/servicios";
   };

@@ -247,6 +247,15 @@ los eventos `nivel_alto` / `nivel_bajo` salen de las alarmas **Set Max / Set Min
 - **QR**: se generan en el navegador; los enlaces de los equipos no se envían a servicios externos.
 - **CSV**: los textos que empiezan con `= + - @` se exportan con `'` delante para que Excel no los ejecute.
 
+## Servicios sin señal (Lafken)
+Un servicio nuevo se guarda primero en el celular (con foto, videos, audios y ubicación) y después se envía. Si no hay
+señal, queda en **Servicios → Por enviar** y se envía solo cuando vuelve internet (al abrir Horus, al volver la señal o
+cada minuto), o con **Enviar ahora**. Sin señal también se puede iniciar la siguiente visita de un servicio de la lista.
+- Cada celular tiene que abrir Horus **una vez con señal** (después de cada actualización) para dejar guardados el perfil,
+  los clientes y el personal.
+- Sin señal no se pueden editar servicios ni crear clientes nuevos (solo elegir los que ya existen).
+- No borrar los datos del navegador mientras haya servicios por enviar.
+
 ## Respaldo
 Cada noche (04:00 en verano, 03:00 en invierno) GitHub guarda una copia **cifrada** de la base de datos y la conserva 30 días:
 **Actions → Respaldo de la base de datos → (un día) → Artifacts**. Incluye todas las tablas de Horus y las cuentas de usuario.

@@ -74,12 +74,28 @@ export function aviso(msg, error = false) {
 export function msgError(error) {
   if (!error) return "";
   const m = error.message || String(error);
+  if (RED.test(m)) return "Sin conexión a internet.";
   if (error.code === "23514" || /productos_stock_check/.test(m)) return "Stock insuficiente para esa salida.";
   if (error.code === "23505") return "Ya existe un registro con ese nombre o código.";
   if (error.code === "23503") return "No se puede: hay otros registros que dependen de este.";
   if (error.code === "42501" || /row-level security/i.test(m)) return "No tienes permiso para hacer esto.";
   return m;
 }
+// ---------- Sin señal ----------
+// El pedido no llegó al servidor (sin internet): supabase-js lo entrega con status 0 y "Failed to fetch" / "Load failed"
+const RED = /failed to fetch|load failed|networkerror|network request failed/i;
+export const esErrorDeRed = (r) => !!r?.error && (r.status === 0 || RED.test(r.error.message || ""));
+// Consulta solo si el celular tiene señal. Sin señal no se intenta: Supabase haría esperar cada consulta ~30 s
+// tratando de renovar la sesión. Las consultas de supabase-js no salen hasta que se esperan, así que no se envía nada.
+export const siHaySenal = (consulta) => (navigator.onLine ? consulta : { data: null, error: { message: "Failed to fetch" }, status: 0 });
+// Copias de lo último que se cargó (perfil, clientes, personal, servicios), para que Horus abra sin señal.
+// Solo en este celular; se borran al cerrar sesión.
+export function guardarCopia(clave, datos) { try { localStorage.setItem("horus.copia." + clave, JSON.stringify(datos)); } catch {} }
+export function leerCopia(clave) { try { return JSON.parse(localStorage.getItem("horus.copia." + clave)); } catch { return null; } }
+export function borrarCopias() {
+  try { Object.keys(localStorage).filter((k) => k.startsWith("horus.copia.")).forEach((k) => localStorage.removeItem(k)); } catch {}
+}
+
 // Error al cargar una lista o ficha. Si falta la tabla, es que no se ejecutó la versión nueva del esquema.
 export const msgCarga = (error, tabla) => (new RegExp(tabla).test(error?.message || "")
   ? "Falta ejecutar la versión nueva de supabase/schema.sql en Supabase." : msgError(error));
@@ -203,9 +219,11 @@ export async function clientesEmpresa(forzar = false) {
   const emp = H.empresa?.id;
   if (!emp) return [];
   if (!forzar && cacheClientes[emp]) return cacheClientes[emp];
-  const { data, error } = await sb.from("clientes").select("*").eq("empresa_id", emp).order("nombre");
-  if (error) { aviso(msgError(error), true); return []; }
-  return (cacheClientes[emp] = data);
+  const r = await siHaySenal(sb.from("clientes").select("*").eq("empresa_id", emp).order("nombre"));
+  if (esErrorDeRed(r)) return leerCopia("clientes:" + emp) || [];
+  if (r.error) { aviso(msgError(r.error), true); return []; }
+  guardarCopia("clientes:" + emp, r.data);
+  return (cacheClientes[emp] = r.data);
 }
 // ---------- Filtros Cliente / Desde / Hasta (las listas y su "Exportar CSV" usan lo mismo) ----------
 export function filtroClienteFechas(p, clientes) {
@@ -274,10 +292,14 @@ export function activarCampoCliente(input, { local } = {}) {
       const propia = local?.();
       if (propia) items = propia.filter((c) => normal(`${c.nombre} ${c.rut || ""}`).includes(normal(q))).slice(0, 15);
       else {
-        const { data, error } = await sb.rpc("buscar_clientes", { p_empresa: H.empresa.id, p_texto: q });
+        const r = await siHaySenal(sb.rpc("buscar_clientes", { p_empresa: H.empresa.id, p_texto: q }));
         if (n !== pedido) return; // llegó la respuesta de una búsqueda anterior
-        if (error) return aviso(msgError(error), true);
-        items = [...data, { nuevo: true, nombre: q }]; // siempre se puede crear uno nuevo (ej. Instalación)
+        if (esErrorDeRed(r)) { // sin señal: solo los clientes ya registrados en la empresa (crear uno nuevo necesita internet)
+          const nq = normal(q);
+          items = (await clientesEmpresa()).filter((c) => normal(`${c.nombre} ${c.rut || ""}`).includes(nq)).slice(0, 15);
+          if (n !== pedido) return;
+        } else if (r.error) return aviso(msgError(r.error), true);
+        else items = [...r.data, { nuevo: true, nombre: q }]; // siempre se puede crear uno nuevo (ej. Instalación)
       }
       activo = -1; pintar();
     }, 200);

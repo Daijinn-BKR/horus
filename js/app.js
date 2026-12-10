@@ -2,7 +2,9 @@
 import {
   sb, H, configurado, MODULOS, nombreRol, $, esc, modulosVisibles, moduloActivo,
   esAdmin, esStaff, esJefe, esCliente, limpiarVista, cerrarLector, sinAcceso, olvidarClientes, aviso, msgError,
+  esErrorDeRed, guardarCopia, leerCopia, borrarCopias, siHaySenal,
 } from "./nucleo.js";
+import { pendientes as colaPendientes } from "./cola.js";
 import * as equipos from "./equipos.js";
 import * as inventario from "./inventario.js";
 import * as servicios from "./servicios.js";
@@ -307,10 +309,14 @@ $("#btn-mi-clave").addEventListener("click", () => pantallaClave(false));
 async function cargarPerfil() {
   const uid = H.usuario.id;
   const [p, e] = await Promise.all([
-    sb.from("perfiles").select("*").eq("id", uid).maybeSingle(),
-    sb.from("empresas").select("*").order("nombre"),
+    siHaySenal(sb.from("perfiles").select("*").eq("id", uid).maybeSingle()),
+    siHaySenal(sb.from("empresas").select("*").order("nombre")),
   ]);
+  // Sin señal: el último perfil que se cargó en este celular (los permisos de verdad los revisa el servidor al enviar)
+  const copia = esErrorDeRed(p) || esErrorDeRed(e) ? leerCopia("perfil:" + uid) : null;
+  if (copia) { p.data = copia.perfil; e.data = copia.empresas; p.error = e.error = null; }
   if (p.error || e.error) throw p.error || e.error;
+  if (!copia) guardarCopia("perfil:" + uid, { perfil: p.data, empresas: e.data });
   H.perfil = p.data;
   H.empresas = e.data || [];
   H.cliente = null;
@@ -340,6 +346,7 @@ async function setSesion(sesion) {
   if (!H.usuario) { router(); return; }
   try {
     const ok = await cargarPerfil();
+    if (ok) servicios.enviarPendientes(); // lo que quedó guardado sin señal
     if (!ok) {
       mensaje(`<div class="logo"><img src="icons/emblema.png" alt="">horus</div>
         <h2 style="margin-top:16px">Tu cuenta aún no tiene acceso</h2>
@@ -372,8 +379,12 @@ $("#form-login").addEventListener("submit", async (ev) => {
 });
 $("#btn-ir-login").addEventListener("click", () => sessionStorage.setItem("horus.destino", location.hash));
 $("#btn-salir").addEventListener("click", async () => {
+  const n = (await colaPendientes()).filter((x) => x.usuario === H.usuario?.id).length;
+  if (n && !confirm(`Tienes ${n === 1 ? "1 servicio guardado" : `${n} servicios guardados`} sin señal que todavía no se ${n === 1 ? "envía" : "envían"}. `
+    + "Quedan en este celular y se enviarán cuando vuelvas a entrar con tu cuenta. ¿Salir igual?")) return;
   await cerrarLector();
   await sb.auth.signOut();
+  borrarCopias();
   location.hash = "#/";
 });
 
@@ -404,8 +415,22 @@ if (!configurado) {
   mensaje(`<h2>Falta configurar</h2><p>Copia <code>js/config.example.js</code> como <code>js/config.js</code>
     y pega la URL y la clave <b>publicable</b> de tu proyecto Supabase.</p>`);
 } else {
-  // INITIAL_SESSION llega siempre al cargar (con o sin sesión)
-  sb.auth.onAuthStateChange((_ev, sesion) => setTimeout(() => setSesion(sesion), 0));
+  // INITIAL_SESSION llega siempre al cargar (con o sin sesión). Sin señal y con la sesión vencida llega sin sesión,
+  // pero Supabase la conserva en el celular (solo la borra al cerrar sesión o si el servidor la rechaza): se usa esa
+  // para abrir Horus sin internet. Cuando vuelve la señal, Supabase la renueva sola.
+  const sesionGuardada = () => {
+    try { const x = JSON.parse(localStorage.getItem(sb.auth.storageKey)); return x?.user ? x : null; } catch { return null; }
+  };
+  sb.auth.onAuthStateChange((ev, sesion) => setTimeout(() =>
+    setSesion(sesion || (ev === "INITIAL_SESSION" ? sesionGuardada() : null)), 0));
+  // Sin señal, Supabase reintenta renovar la sesión ~30 s antes de avisar: no se espera, se abre al tiro
+  if (!navigator.onLine && sesionGuardada()) setSesion(sesionGuardada());
+  // Señal: al volver se envía lo guardado; cada minuto se reintenta por si la señal es débil
+  window.addEventListener("online", () => servicios.enviarPendientes());
+  window.addEventListener("offline", () => {
+    if (H.empresa?.modulos?.includes("servicios")) aviso("Sin señal: los servicios nuevos se guardan en este celular y se envían solos después.");
+  });
+  setInterval(() => { if (document.visibilityState === "visible") servicios.enviarPendientes(); }, 60000);
 }
 
 // ---------- Tema claro / oscuro ----------
