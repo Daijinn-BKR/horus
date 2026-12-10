@@ -1,0 +1,46 @@
+name: Respaldo de la base de datos
+
+# Cada noche guarda una copia CIFRADA de la base de datos en GitHub (Actions → este flujo → Artifacts), por 30 días.
+# El repositorio es público: sin la clave RESPALDO_CLAVE la copia no se puede abrir. Ver README → Respaldo.
+on:
+  schedule:
+    - cron: "0 7 * * *"   # 04:00 de Chile en verano (03:00 en invierno)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  respaldo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      CLAVE: ${{ secrets.RESPALDO_CLAVE }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Revisar los secretos
+        run: |
+          [ -n "$DB_URL" ] || { echo "::error::Falta el secreto SUPABASE_DB_URL (README → Respaldo)"; exit 1; }
+          [ ${#CLAVE} -ge 16 ] || { echo "::error::Falta el secreto RESPALDO_CLAVE o tiene menos de 16 caracteres"; exit 1; }
+
+      # postgres:17: pg_dump tiene que ser de la misma versión que la base de Supabase o más nuevo
+      - name: Copiar la base de datos
+        run: docker run --rm -e DB_URL -u "$(id -u)" -v "$PWD:/w" -w /w postgres:17 bash supabase/respaldo.sh copia
+
+      - name: Cifrar
+        run: |
+          f="horus-$(date -u +%F).tar.gpg"
+          tar -C copia -c . | gpg --batch --pinentry-mode loopback --passphrase-fd 3 \
+            --symmetric --cipher-algo AES256 -o "$f" 3<<<"$CLAVE"
+          rm -rf copia
+          echo "ARCHIVO=$f" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARCHIVO }}
+          path: ${{ env.ARCHIVO }}
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error

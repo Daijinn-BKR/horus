@@ -247,6 +247,41 @@ los eventos `nivel_alto` / `nivel_bajo` salen de las alarmas **Set Max / Set Min
 - **QR**: se generan en el navegador; los enlaces de los equipos no se envían a servicios externos.
 - **CSV**: los textos que empiezan con `= + - @` se exportan con `'` delante para que Excel no los ejecute.
 
+## Respaldo
+Cada noche (04:00 en verano, 03:00 en invierno) GitHub guarda una copia **cifrada** de la base de datos y la conserva 30 días:
+**Actions → Respaldo de la base de datos → (un día) → Artifacts**. Incluye todas las tablas de Horus y las cuentas de usuario.
+**No incluye las fotos, videos y audios** (quedan solo en Supabase Storage).
+El repositorio es público: cualquiera con cuenta de GitHub puede descargar el archivo, pero sin la clave no se puede abrir.
+Si un respaldo falla, GitHub te avisa por correo.
+
+**Activarlo (una vez)**
+1. En Supabase, botón **Connect** (arriba) → **Session pooler** → copia la URI
+   (`postgresql://postgres.xxxx:[YOUR-PASSWORD]@aws-…pooler.supabase.com:5432/postgres`) y reemplaza `[YOUR-PASSWORD]`
+   por la contraseña de la base de datos. Si no la sabes: **Project Settings → Database → Reset database password**
+   (la app no usa esa contraseña; cambiarla no afecta nada). No uses "Direct connection": GitHub no la alcanza.
+2. En GitHub, **Settings → Secrets and variables → Actions → New repository secret**:
+   - `SUPABASE_DB_URL`: la URI del paso 1.
+   - `RESPALDO_CLAVE`: una frase larga inventada (mínimo 16 caracteres). **Guárdala fuera de GitHub** (papel, gestor de
+     contraseñas): sin ella los respaldos no se pueden abrir y nadie la puede recuperar.
+3. **Actions → Respaldo de la base de datos → Run workflow** para probarlo ahora.
+
+**Abrir un respaldo**: descarga el zip desde Artifacts, descomprímelo y (pide la clave):
+```bash
+gpg -d horus-AAAA-MM-DD.tar.gpg | tar x      # deja horus.dump y usuarios.dump
+```
+**Recuperar algo borrado** (ej. un equipo): pasa la copia a texto y busca ahí la fila; se vuelve a insertar con el SQL Editor.
+```bash
+docker run --rm -v "$PWD:/r" -w /r postgres:17 pg_restore --data-only -t equipos -f equipos.sql horus.dump
+```
+**Recuperar todo** (si se perdió el proyecto): crea un proyecto nuevo en Supabase, toma su URI (paso 1) y:
+```bash
+export DB_URL='postgresql://…'   # la del proyecto NUEVO
+docker run --rm -e DB_URL -v "$PWD:/r" -w /r postgres:17 sh -c \
+  'pg_restore --no-owner -d "$DB_URL" usuarios.dump; pg_restore --no-owner -d "$DB_URL" horus.dump'
+```
+El aviso `schema "public" already exists` es normal. Después pega `schema.sql` en el SQL Editor y actualiza en GitHub los
+secretos `SUPABASE_URL` y `SUPABASE_KEY` (y `nube.json` de la impresora del taller) con los datos del proyecto nuevo.
+
 ## Límites del plan gratis de Supabase
 500 MB de base de datos y 1 GB de archivos para **todo** el sistema (antes eran 3 proyectos con su propio límite). Las fotos se reducen a ~300 KB; los videos y las lecturas de sala de bombas son lo que más ocupa. Si el proyecto no se usa en 7 días, Supabase lo pausa.
 
