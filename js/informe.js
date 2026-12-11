@@ -40,10 +40,14 @@ async function imagen(url, max, tipo = "image/jpeg") {
   }
 }
 
-const tiposTxt = (s) => s.tipos.map((t) => (t === "Otros" && s.otros_detalle ? `Otros (${s.otros_detalle})` : t)).join(", ");
+// Fotos de las visitas: achicadas para que el PDF pese poco aunque tenga varias visitas
+const fotoJPEG = (url) => imagen(url, 1600);
+
+const tiposTxt =(s) => s.tipos.map((t) => (t === "Otros" && s.otros_detalle ? `Otros (${s.otros_detalle})` : t)).join(", ");
 
 // A4 en mm. Solo caracteres Latin-1 (la Helvetica de jsPDF no trae otros): por eso "-" y no "−".
-function armarPDF({ visitas, cliente, totalPeg }, logo) {
+// fotos: ruta → { data, w, h } o null (no se pudo bajar)
+function armarPDF({ visitas, cliente, totalPeg }, logo, fotos) {
   const doc = new globalThis.jspdf.jsPDF({ unit: "mm", format: "a4" });
   const M = 15, ANCHO = 210 - 2 * M, FONDO = 280;
   let y = M;
@@ -79,6 +83,30 @@ function armarPDF({ visitas, cliente, totalPeg }, logo) {
     texto(`Servicio: ${tiposTxt(s)}`);
     if (s.pegajosas_agregadas || s.pegajosas_quitadas) texto(`Pegajosas: +${s.pegajosas_agregadas} / -${s.pegajosas_quitadas}`);
     if (s.csi) texto(`CSI: ${s.csi}`);
+    // Fotos de a dos por fila, cada una con su rótulo y su proporción
+    const deVisita = [[s.foto, "Foto del IV"], [s.foto_obs, "Foto de las observaciones del IV"]].filter(([r]) => r);
+    if (deVisita.length) {
+      const anchoC = (ANCHO - 5) / 2;
+      const tam = deVisita.map(([r]) => {
+        const f = fotos.get(r);
+        if (!f) return [anchoC, 20];
+        const k = Math.min(anchoC / f.w, 80 / f.h);
+        return [f.w * k, f.h * k];
+      });
+      const alto = Math.max(...tam.map((t) => t[1])) + 5;
+      espacio(alto);
+      deVisita.forEach(([r, rotulo], i) => {
+        const x = M + i * (anchoC + 5), f = fotos.get(r), [w, h] = tam[i];
+        doc.setFont("helvetica", "normal").setFontSize(8).setTextColor(100).text(rotulo, x, y, { baseline: "top" });
+        if (f) doc.addImage(f.data, "JPEG", x, y + 5, w, h);
+        else {
+          doc.setDrawColor(200).rect(x, y + 5, w, h);
+          doc.setFontSize(9).text("Foto no disponible", x + w / 2, y + 5 + h / 2, { align: "center", baseline: "middle" });
+        }
+        doc.setTextColor(0);
+      });
+      y += alto + 2;
+    }
     raya();
   }
 
@@ -135,7 +163,14 @@ export async function informeServicio(serie) {
       import("./vendor/jspdf-4.2.1.umd.min.js"),
     ]);
     if (!datos) return aviso(SIN_RED, true);
-    const blob = armarPDF(datos, logo);
+    const rutas = [...new Set(datos.visitas.flatMap((s) => [s.foto, s.foto_obs]).filter(Boolean))];
+    const fotos = new Map();
+    if (rutas.length) {
+      const f = await sb.storage.from("servicios").createSignedUrls(rutas, 600);
+      const url = Object.fromEntries((f.data || []).filter((d) => d.signedUrl).map((d) => [d.path, d.signedUrl]));
+      await Promise.all(rutas.map(async (r) => fotos.set(r, url[r] ? await fotoJPEG(url[r]) : null)));
+    }
+    const blob = armarPDF(datos, logo, fotos);
     const file = new File([blob], nombreArchivo(datos.cliente.nombre, datos.visitas[0].fecha), { type: "application/pdf" });
     await entregar(serie, file);
   } catch (e) {
