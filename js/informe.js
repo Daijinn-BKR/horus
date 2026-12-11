@@ -26,15 +26,20 @@ async function datosSerie(serie) {
 }
 
 // Imagen como dataURL, achicada a "max" px por lado, con su tamaño. null si no se pudo bajar o leer.
+// Sin señal el error sube: el informe se cancela en vez de salir sin fotos.
 async function imagen(url, max, tipo = "image/jpeg") {
+  const r = await fetch(url);
+  if (!r.ok) return null;
+  const blob = await r.blob();
   try {
-    const r = await fetch(url);
-    if (!r.ok) return null;
-    const bmp = await createImageBitmap(await r.blob());
+    const bmp = await createImageBitmap(blob);
     const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
     const c = Object.assign(document.createElement("canvas"), { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) });
     c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
-    return { data: c.toDataURL(tipo, 0.7), w: c.width, h: c.height };
+    const res = { data: c.toDataURL(tipo, 0.7), w: c.width, h: c.height };
+    bmp.close(); // libera la memoria al tiro: un celular modesto no aguanta muchas fotos grandes juntas
+    c.width = c.height = 0;
+    return res;
   } catch {
     return null;
   }
@@ -121,12 +126,13 @@ function armarPDF({ visitas, cliente, totalPeg }, logo, fotos) {
   return doc.output("blob");
 }
 
-// En el celular abre el menú de compartir; si no se puede, descarga el archivo.
+// En el celular abre el menú de compartir; en el PC (o si no se puede), descarga el archivo.
 // El celular solo deja compartir justo después de tocar un botón: si generar tomó mucho, queda listo y se
 // comparte al tocar de nuevo.
 let listo = null; // { serie, file, hasta }
 async function entregar(serie, file) {
-  if (navigator.canShare?.({ files: [file] })) {
+  // Solo en pantallas táctiles: Windows y Mac también saben compartir, pero en el PC se espera la descarga
+  if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title: file.name });
     } catch (e) {
@@ -144,7 +150,7 @@ async function entregar(serie, file) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 
-let generando = false;
+let generando = false, estado = "";
 // serie = id de la primera visita (serie_id del servicio, o su propio id si es la primera)
 export async function informeServicio(serie) {
   if (listo?.serie === serie && listo.hasta > Date.now()) {
@@ -152,11 +158,14 @@ export async function informeServicio(serie) {
     listo = null;
     return entregar(serie, file).catch((e) => aviso(msgError(e), true));
   }
-  if (generando) return;
+  if (generando) return aviso(estado);
   if (!navigator.onLine) return aviso(SIN_RED, true);
   generando = true;
+  // El aviso se apaga solo a los 3 s: se repite mientras se genera (bajar las fotos con poca señal tarda)
+  const avisar = (t) => aviso((estado = t));
+  const vivo = setInterval(() => aviso(estado), 2500);
   try {
-    aviso("Generando informe…");
+    avisar("Generando informe…");
     const [datos, logo] = await Promise.all([
       datosSerie(serie),
       imagen(`icons/${H.empresa.id}.png`, 600, "image/png"),
@@ -167,15 +176,21 @@ export async function informeServicio(serie) {
     const fotos = new Map();
     if (rutas.length) {
       const f = await sb.storage.from("servicios").createSignedUrls(rutas, 600);
+      if (esErrorDeRed(f)) return aviso(SIN_RED, true); // se cortó la señal a mitad: mejor nada que un PDF sin fotos
       const url = Object.fromEntries((f.data || []).filter((d) => d.signedUrl).map((d) => [d.path, d.signedUrl]));
-      await Promise.all(rutas.map(async (r) => fotos.set(r, url[r] ? await fotoJPEG(url[r]) : null)));
+      for (const [i, r] of rutas.entries()) { // de a una: un celular modesto no aguanta muchas fotos grandes juntas
+        avisar(`Generando informe… foto ${i + 1} de ${rutas.length}`);
+        fotos.set(r, url[r] ? await fotoJPEG(url[r]) : null);
+      }
     }
     const blob = armarPDF(datos, logo, fotos);
     const file = new File([blob], nombreArchivo(datos.cliente.nombre, datos.visitas[0].fecha), { type: "application/pdf" });
+    clearInterval(vivo);
     await entregar(serie, file);
   } catch (e) {
     aviso(esErrorDeRed({ error: e }) ? SIN_RED : msgError(e), true);
   } finally {
+    clearInterval(vivo);
     generando = false;
   }
 }
