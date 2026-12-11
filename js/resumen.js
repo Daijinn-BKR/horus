@@ -36,7 +36,7 @@ function pagina() {
     $("#r-cuerpo").innerHTML = vacio("Cargando…");
     const emp = H.empresa.id, desde = inicioLocal(mesAnterior(mes)), dia = `${mesAnterior(mes)}-01`, fin = `${siguiente(mes)}-01`;
     const [o, l] = await Promise.all([omega && datosOmega(emp, desde, dia), lafken && datosLafken(emp, desde, dia, fin)]);
-    if ($("#r-mes")?.value !== mes) return; // se cambió de pantalla o de mes mientras cargaba
+    if ($("#r-mes")?.value !== mes || H.empresa?.id !== emp) return; // se cambió de pantalla, de mes o de empresa mientras cargaba
     const err = [o, l].find((x) => x?.error);
     if (err) return ($("#r-cuerpo").innerHTML = vacio(esc(err.red ? SIN_RED : msgError(err.error))));
     const ant = mesAnterior(mes), filas = [];
@@ -69,7 +69,7 @@ const fallo = (rs) => { const r = rs.find((x) => x.error); return r && { error: 
 async function datosOmega(emp, desde, dia) {
   const rs = await Promise.all([
     siHaySenal(sb.from("ordenes_trabajo").select("id, numero, titulo, creado_en, terminado_en, verificado_en, orden_personal(personal(nombre))")
-      .eq("empresa_id", emp).or(`creado_en.gte."${desde}",terminado_en.gte."${desde}"`)),
+      .eq("empresa_id", emp).or(`creado_en.gte."${desde}",terminado_en.gte."${desde}",verificado_en.gte."${desde}"`)),
     siHaySenal(sb.from("ot_historial").select("orden_id, fecha, ordenes_trabajo!inner(empresa_id, numero, titulo, orden_personal(personal(nombre)))")
       .eq("accion", "Devuelta").eq("ordenes_trabajo.empresa_id", emp).gte("fecha", desde)),
     siHaySenal(sb.from("equipos").select("creado_en").eq("empresa_id", emp).gte("creado_en", desde)),
