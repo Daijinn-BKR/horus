@@ -39,6 +39,8 @@ const SECCIONES = [
     '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/>'],
   ["excel", "Buscador de Excel", "Abre planillas (compras, ventas…) y búscalas por mes, empresa o texto. No se guardan.",
     '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>'],
+  ["produccion", "Filtro producción", "Sube el Informe General de Producción y filtra los trabajos de una empresa por nombre o RUT. El archivo no se guarda.",
+    '<path d="M22 3H2l8 9.46V19l4 2v-8.54z"/>'],
 ];
 export const cabecera = (titulo, extra = "") =>
   `<a href="#/admin" class="volver">← Administración</a><div class="cabecera"><h1>${titulo}</h1>${extra}</div>`;
