@@ -27,7 +27,7 @@
 
 ---
 
-### Tarea 1: Informe con texto, botón y compartir
+### Task 1: Informe con texto, botón y compartir
 
 **Archivos:**
 - Crear: `js/vendor/jspdf-4.2.1.umd.min.js`, `js/informe.js`
@@ -108,7 +108,7 @@ git add js/informe.js js/vendor/jspdf-4.2.1.umd.min.js js/servicios.js sw.js
 git commit -m "Servicios: informe PDF de la serie completa para el cliente"
 ```
 
-### Tarea 2: Fotos en el informe
+### Task 2: Fotos en el informe
 
 **Archivos:**
 - Modificar: `js/informe.js`

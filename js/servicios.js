@@ -7,6 +7,7 @@ import {
 import { subirMedios, pintarMedios, borrarMedio } from "./medios.js";
 import { olvidarAvisos, sumar, habil } from "./calendario.js";
 import { pendientes, guardarPendiente, quitarPendiente, pedirGuardadoPersistente } from "./cola.js";
+import { informeServicio } from "./informe.js";
 
 export const rutas = [
   { patron: /^#\/servicios$/, modulo: "servicios", render: () => (esCliente() ? listaCliente() : lista()) },
@@ -177,10 +178,10 @@ async function lista() {
     if ($("#h-desde").value) q = q.gte("fecha", $("#h-desde").value);
     if ($("#h-hasta").value) q = q.lte("fecha", $("#h-hasta").value);
     const [res, peg, pend] = await Promise.all([siHaySenal(q), siHaySenal(sb.rpc("pegajosas_por_cliente", { p_empresa: H.empresa.id })), misPendientes()]);
+    if (!$("#lista")) return; // cambió de pantalla mientras cargaba
     // Sin señal: la última lista que se cargó en este celular (sin filtros), para poder iniciar la siguiente visita
     const sinRed = esErrorDeRed(res), filtrada = ["#h-cli", "#h-tipo", "#h-desde", "#h-hasta"].some((x) => $(x).value);
     const data = sinRed ? leerCopia("servicios:" + H.empresa.id) : res.data;
-    if (!$("#lista")) return;
     if (!data) { $("#lista").innerHTML = `<p class="vacio">${esc(sinRed ? "Sin señal: no se puede cargar la lista." : msgError(res.error))}</p>`; return; }
     if (!sinRed && !filtrada) guardarCopia("servicios:" + H.empresa.id, data);
     totalPeg = Object.fromEntries((peg.data || []).map((x) => [x.cliente_id, x.total]));
@@ -216,6 +217,7 @@ async function lista() {
           <div><strong>${esc(s.clientes?.nombre)}</strong><div class="muted small">${fecha(s.fecha)}${s.iv ? " · IV " + esc(s.iv) : ""}${s.csi ? " · CSI " + esc(s.csi) : ""}${s.visitas > 1 ? " · " + visitaTxt(s) : ""}</div></div>
           <div class="acciones" style="margin:0">
             <a class="btn chico" href="#/servicios/${s.id}/editar">Editar</a>
+            <button type="button" class="chico" data-pdf="${s.id}">Informe PDF</button>
             ${falta(s) ? `<a class="btn primary chico" href="#/servicios/${s.id}/siguiente">Iniciar ${ORDINAL[s.visita + 1] || "siguiente"} visita</a>` : ""}
             ${esAdmin() ? `<button class="peligro chico" data-del="${s.id}">Eliminar</button>` : ""}
           </div>
@@ -231,6 +233,10 @@ async function lista() {
           `<a href="${esc(fotos[r])}" target="_blank" rel="noopener"><img src="${esc(fotos[r])}" alt="${alt}" title="${alt}"
           loading="lazy" style="margin:8px 8px 0 0;max-width:160px;max-height:120px;border-radius:8px;object-fit:cover"></a>`).join("")}
       </div>`).join("") : `<p class="vacio">${ocultos ? "No hay servicios en curso ni terminados en el último mes." : "Sin servicios registrados."}</p>`;
+    $$("#lista [data-pdf]").forEach((b) => (b.onclick = () => {
+      const x = datos.find((y) => y.id === b.dataset.pdf);
+      if (x) informeServicio(x.serie_id || x.id);
+    }));
     $$("#lista [data-del]").forEach((b) => (b.onclick = async () => {
       if (!confirm("¿Eliminar este servicio? No se puede deshacer.")) return;
       const x = datos.find((y) => y.id === b.dataset.del);
