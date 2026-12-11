@@ -99,6 +99,8 @@ function pagina() {
   const input = $("#fp-archivo"), zona = $("#fp-zona");
   const cargar = async (file) => {
     if (!file) return;
+    // lo del archivo anterior no debe quedar a la vista ni exportarse
+    res = null; $("#fp-tabla").innerHTML = ""; $("#fp-resumen").textContent = ""; $("#fp-csv").hidden = true;
     $("#fp-info").textContent = "Leyendo…";
     try {
       datos = leerProduccion(await leerArchivo(file));
