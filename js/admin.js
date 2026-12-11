@@ -31,6 +31,8 @@ const SECCIONES = [
     '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>'],
   ["empresas", "Empresas y módulos", "Qué módulos usa cada empresa.",
     '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>'],
+  ["resumen", "Resumen del mes", "Eficiencia y trazabilidad de la empresa activa: totales, por persona y detalle de cada trabajo.",
+    '<path d="M3 3v18h18"/><path d="M7 16v-4M12 16V8M17 16v-7"/>'],
   ["auditoria", "Historial de cambios", "Quién creó, editó o borró cada registro.",
     '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>'],
   ["ruts", "RUT Clientes", "Busca clientes por nombre, RUT o comuna. La lista se carga desde un CSV.",
@@ -38,9 +40,9 @@ const SECCIONES = [
   ["excel", "Buscador de Excel", "Abre planillas (compras, ventas…) y búscalas por mes, empresa o texto. No se guardan.",
     '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>'],
 ];
-const cabecera = (titulo, extra = "") =>
+export const cabecera = (titulo, extra = "") =>
   `<a href="#/admin" class="volver">← Administración</a><div class="cabecera"><h1>${titulo}</h1>${extra}</div>`;
-const empresaActiva = () => `<span class="chip info">${esc(H.empresa?.nombre)}</span>`;
+export const empresaActiva = () => `<span class="chip info">${esc(H.empresa?.nombre)}</span>`;
 
 function menu() {
   vista(`<h1>Administración</h1><div class="iconos">

@@ -1,6 +1,6 @@
 // Service worker: permite instalar Horus como app (celular y Windows) y abrirla sin señal.
 // Los datos (Supabase) nunca se guardan aquí: siempre se piden en línea.
-const CACHE = "horus-v51";
+const CACHE = "horus-v52";
 // La librería de Supabase viene de un CDN y sin ella Horus no abre. La versión está fija en la URL, así que no cambia.
 const SUPABASE_JS = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.min.js";
 const BASE = [
@@ -8,7 +8,7 @@ const BASE = [
   "icons/emblema.png", "icons/favicon.png", "icons/omega.png", "icons/lafken.png",
   "js/config.js", "js/app.js", "js/nucleo.js", "js/publico.js", "js/equipos.js", "js/inventario.js",
   "js/servicios.js", "js/sala.js", "js/admin.js",
-  "js/bobinado.js", "js/precios.js", "js/excel.js", "js/ordenes.js", "js/pendientes.js", "js/sanitizacion.js", "js/medios.js", "js/facturas.js", "js/calendario.js", "js/tema.js", "js/cola.js", "js/informe.js",
+  "js/bobinado.js", "js/precios.js", "js/excel.js", "js/ordenes.js", "js/pendientes.js", "js/sanitizacion.js", "js/medios.js", "js/facturas.js", "js/calendario.js", "js/tema.js", "js/cola.js", "js/informe.js", "js/resumen.js", "js/resumen-cuentas.js",
   SUPABASE_JS,
 ];
 

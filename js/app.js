@@ -17,13 +17,14 @@ import * as pendientes from "./pendientes.js";
 import * as sanitizacion from "./sanitizacion.js";
 import * as calendario from "./calendario.js";
 import * as admin from "./admin.js";
+import * as resumen from "./resumen.js";
 import { renderPublico } from "./publico.js";
 import { subirMedios } from "./medios.js";
 
 // ---------- Rutas ----------
 // modulo: requiere ese módulo activo · acceso: "staff" | "jefe" | "admin" (por defecto: cualquier usuario con módulo)
 const RUTAS = [
-  ...equipos.rutas, ...inventario.rutas, ...calendario.rutas, ...servicios.rutas, ...sala.rutas, ...bobinado.rutas, ...precios.rutas, ...ordenes.rutas, ...pendientes.rutas, ...sanitizacion.rutas, ...excel.rutas, ...admin.rutas,
+  ...equipos.rutas, ...inventario.rutas, ...calendario.rutas, ...servicios.rutas, ...sala.rutas, ...bobinado.rutas, ...precios.rutas, ...ordenes.rutas, ...pendientes.rutas, ...sanitizacion.rutas, ...excel.rutas, ...admin.rutas, ...resumen.rutas,
 ];
 
 function mostrarPantalla(cual) {
