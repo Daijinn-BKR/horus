@@ -866,5 +866,53 @@ do $$ declare s record; begin
 end $$;
 reset role;
 
+-- Solicitudes de fotos y videos de un equipo
+select set_config('request.jwt.claim.sub', '', true);
+insert into equipos (id, empresa_id, cliente_id, tipo_motor) values ('eqsol3', 'omega', '00000000-0000-0000-0000-0000000000c1', 'Con fotos');
+insert into fotos_equipo (id, equipo_id, ruta) values
+  ('00000000-0000-0000-0000-0000000f0001', 'eqsol3', 'omega/eqsol3/a.jpg'),
+  ('00000000-0000-0000-0000-0000000f0002', 'eqsol3', 'omega/eqsol3/b.jpg');
+insert into videos_equipo (id, equipo_id, ruta) values ('00000000-0000-0000-0000-0000000f0003', 'eqsol3', 'omega/eqsol3/c.mp4');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);  -- operario de Omega
+set local role authenticated;
+do $$ declare ok boolean := false; s record; begin
+  insert into solicitudes_borrado (tabla, registro_id, descripcion, motivo) values
+    ('fotos_equipo', '00000000-0000-0000-0000-0000000f0001', 'Foto', 'Salió movida'),
+    ('fotos_equipo', '00000000-0000-0000-0000-0000000f0002', 'Foto', 'Repetida'),
+    ('videos_equipo', '00000000-0000-0000-0000-0000000f0003', 'Video', 'No es de este equipo');
+  select * into s from solicitudes_borrado where registro_id = '00000000-0000-0000-0000-0000000f0001';
+  if s.empresa_id is distinct from 'omega' or s.padre_id is distinct from 'eqsol3' then
+    raise exception 'FALLA: la solicitud de la foto no quedó de Omega con su equipo (%)', row_to_json(s);
+  end if;
+  begin insert into solicitudes_borrado (tabla, registro_id, descripcion, motivo) values ('fotos_equipo', '00000000-0000-0000-0000-0000000f0009', 'x', 'm');
+  exception when others then ok := sqlerrm like '%ya no existe%'; end;
+  if not ok then raise exception 'FALLA: se pidió borrar una foto que no existe'; end if;
+  raise notice 'OK: se pide borrar una foto o video del equipo';
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000001b', true);  -- operario de Lafken
+set local role authenticated;
+do $$ declare ok boolean := false; begin
+  begin insert into solicitudes_borrado (tabla, registro_id, descripcion, motivo) values ('fotos_equipo', '00000000-0000-0000-0000-0000000f0001', 'x', 'm');
+  exception when others then ok := true; end;
+  if not ok then raise exception 'FALLA: Lafken pidió borrar una foto de Omega'; end if;
+  raise notice 'OK: otra empresa no pide fotos ajenas';
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);  -- admin
+set local role authenticated;
+do $$ begin
+  delete from fotos_equipo where id = '00000000-0000-0000-0000-0000000f0001';
+  if (select estado from solicitudes_borrado where registro_id = '00000000-0000-0000-0000-0000000f0001') <> 'aprobada' then
+    raise exception 'FALLA: al borrar la foto su solicitud no quedó aprobada';
+  end if;
+  delete from equipos where id = 'eqsol3';
+  if exists (select 1 from solicitudes_borrado where padre_id = 'eqsol3' and estado = 'pendiente') then
+    raise exception 'FALLA: al borrar el equipo quedaron pendientes las solicitudes de sus fotos y videos';
+  end if;
+  raise notice 'OK: borrar la foto, o el equipo, aprueba sus solicitudes';
+end $$;
+reset role;
+
 rollback;
 \echo 'Todas las pruebas pasaron.'

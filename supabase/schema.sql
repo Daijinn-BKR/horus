@@ -2254,6 +2254,11 @@ create table if not exists solicitudes_borrado (
   resuelto_por   uuid references perfiles(id) on delete set null,
   resuelto_en    timestamptz
 );
+-- Fotos y videos de un equipo también se pueden pedir; padre_id = el equipo (para abrir su ficha)
+alter table solicitudes_borrado add column if not exists padre_id text;
+alter table solicitudes_borrado drop constraint if exists solicitudes_borrado_tabla_check;
+alter table solicitudes_borrado add constraint solicitudes_borrado_tabla_check check (tabla in ('servicios','sanitizaciones',
+  'planes_visita','ordenes_trabajo','equipos','bobinados','proyectos_pendientes','listas_precios','productos','fotos_equipo','videos_equipo'));
 create unique index if not exists sol_pendiente_idx on solicitudes_borrado (tabla, registro_id) where estado = 'pendiente';
 create index if not exists sol_estado_idx on solicitudes_borrado (estado, creado_en desc);
 
@@ -2263,10 +2268,16 @@ language plpgsql security definer set search_path = public as $$
 declare v_empresa text;
 begin
   if new.tabla not in ('servicios','sanitizaciones','planes_visita','ordenes_trabajo','equipos',
-                       'bobinados','proyectos_pendientes','listas_precios','productos') then
+                       'bobinados','proyectos_pendientes','listas_precios','productos','fotos_equipo','videos_equipo') then
     raise exception 'No se puede pedir borrar de %', new.tabla;
   end if;
-  execute format('select empresa_id from %I where id::text = $1', new.tabla) into v_empresa using new.registro_id;
+  new.padre_id := null;
+  if new.tabla in ('fotos_equipo','videos_equipo') then   -- no tienen empresa: sale de su equipo
+    execute format('select e.empresa_id, e.id from %I m join equipos e on e.id = m.equipo_id where m.id::text = $1', new.tabla)
+      into v_empresa, new.padre_id using new.registro_id;
+  else
+    execute format('select empresa_id from %I where id::text = $1', new.tabla) into v_empresa using new.registro_id;
+  end if;
   if v_empresa is null then raise exception 'El registro ya no existe.'; end if;
   new.empresa_id := v_empresa;
   new.estado := 'pendiente';
@@ -2291,7 +2302,7 @@ begin
 end $$;
 do $$ declare t text; begin
   foreach t in array array['servicios','sanitizaciones','planes_visita','ordenes_trabajo','equipos',
-                           'bobinados','proyectos_pendientes','listas_precios','productos'] loop
+                           'bobinados','proyectos_pendientes','listas_precios','productos','fotos_equipo','videos_equipo'] loop
     execute format('drop trigger if exists sol_al_borrar on %I', t);
     execute format('create trigger sol_al_borrar after delete on %I for each row execute function sol_al_borrar()', t);
   end loop;
