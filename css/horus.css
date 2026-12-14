@@ -439,3 +439,12 @@ nav.modulos a svg, nav.modulos button svg { display: none; }
 .audio-item { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
 .audio-item audio { flex: 1; min-width: 0; height: 40px; }
 .audio-item .quitar { position: static; }
+
+/* Íconos de línea en botones, títulos y datos de las tarjetas (js/iconos.js) */
+:is(button, .btn) > svg, h1.con-ico > svg, .dato > svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+:is(button, .btn) > svg { width: 18px; height: 18px; }
+:is(button, .btn).chico > svg { width: 16px; height: 16px; }
+h1.con-ico { display: flex; align-items: center; gap: 10px; }
+h1.con-ico > svg { width: 1.1em; height: 1.1em; color: var(--accent); }
+.dato { display: inline-flex; align-items: flex-start; gap: 5px; }
+.dato > svg { width: 14px; height: 14px; margin-top: .2em; opacity: .8; }

@@ -10,6 +10,7 @@ import { pendientes, guardarPendiente, quitarPendiente, pedirGuardadoPersistente
 import { informeServicio } from "./informe.js";
 import { abrirPlanos, abrirPlanosCliente } from "./planos.js";
 import { solicitudHTML, activarSolicitudes } from "./solicitudes.js";
+import { dato, ico } from "./iconos.js";
 
 export const rutas = [
   { patron: /^#\/servicios$/, modulo: "servicios", render: () => (esCliente() ? listaCliente() : lista()) },
@@ -36,7 +37,7 @@ const ubicacionActual = () => new Promise((ok) => {
 });
 // Solo para el admin (la tabla servicio_ubicacion solo la lee el admin)
 const ubicacionTxt = (u) => !u ? "" : u.lat != null
-  ? `<div class="muted small">Ubicación al registrar: <a href="https://www.google.com/maps?q=${u.lat},${u.lng}" target="_blank" rel="noopener">ver en el mapa</a>${u.precision_m != null ? ` (±${u.precision_m} m)` : ""}</div>`
+  ? `<div class="muted small">${dato("ubicacion", "Ubicación al registrar:")} <a href="https://www.google.com/maps?q=${u.lat},${u.lng}" target="_blank" rel="noopener">ver en el mapa</a>${u.precision_m != null ? ` (±${u.precision_m} m)` : ""}</div>`
   : `<div class="muted small">Sin ubicación al registrar: ${esc(u.error)}</div>`;
 
 // ---------- Servicios guardados sin señal ----------
@@ -218,7 +219,7 @@ async function lista() {
     $("#lista").innerHTML = visibles.length ? visibles.map((s) => `
       <div class="tarjeta">
         <div class="t-top">
-          <div><strong>${esc(s.clientes?.nombre)}</strong><div class="muted small">${fecha(s.fecha)}${s.iv ? " · IV " + esc(s.iv) : ""}${s.csi ? " · CSI " + esc(s.csi) : ""}${s.visitas > 1 ? " · " + visitaTxt(s) : ""}</div></div>
+          <div><strong>${dato("cliente", esc(s.clientes?.nombre))}</strong><div class="muted small">${dato("calendario", fecha(s.fecha))}${s.iv ? " · IV " + esc(s.iv) : ""}${s.csi ? " · CSI " + esc(s.csi) : ""}${s.visitas > 1 ? " · " + visitaTxt(s) : ""}</div></div>
           <div class="acciones" style="margin:0">
             <a class="btn chico" href="#/servicios/${s.id}/editar">Editar</a>
             <button type="button" class="chico" data-pdf="${s.id}">Informe PDF</button>
@@ -229,11 +230,11 @@ async function lista() {
           </div>
         </div>
         ${tags(s)}
-        <div class="muted small">Personal: ${s.servicio_personal.map((x) => esc(x.personal?.nombre)).join(", ") || "—"}</div>
+        <div class="muted small">${dato("personas", `Personal: ${s.servicio_personal.map((x) => esc(x.personal?.nombre)).join(", ") || "—"}`)}</div>
         ${ubicacionTxt(s.servicio_ubicacion)}
-        ${falta(s) && s.proxima_fecha ? `<div class="muted small">${ORDINAL[s.visita + 1] ? ORDINAL[s.visita + 1][0].toUpperCase() + ORDINAL[s.visita + 1].slice(1) : "Siguiente"} visita: <b>${fecha(s.proxima_fecha)}</b></div>` : ""}
+        ${falta(s) && s.proxima_fecha ? `<div class="muted small"><span class="dato">${ico("reloj")}<span>${ORDINAL[s.visita + 1] ? ORDINAL[s.visita + 1][0].toUpperCase() + ORDINAL[s.visita + 1].slice(1) : "Siguiente"} visita: <b>${fecha(s.proxima_fecha)}</b></span></span></div>` : ""}
         ${s.pegajosas_agregadas || s.pegajosas_quitadas ? `<div class="muted small">Pegajosas: +${s.pegajosas_agregadas} / −${s.pegajosas_quitadas} · el cliente tiene ${totalPeg[s.cliente_id] ?? "—"}</div>` : ""}
-        ${s.observaciones ? `<p style="margin:8px 0 0;white-space:pre-wrap"><span class="muted small">Observaciones internas:</span> ${esc(s.observaciones)}</p>` : ""}
+        ${s.observaciones ? `<p style="margin:8px 0 0;white-space:pre-wrap"><span class="muted small">${dato("nota", "Observaciones internas:")}</span> ${esc(s.observaciones)}</p>` : ""}
         ${archivos(s)}
         ${[[s.foto_obs, "Foto de las observaciones del IV"], [s.foto, "Foto del IV"]].filter(([r]) => fotos[r]).map(([r, alt]) =>
           `<a href="${esc(fotos[r])}" target="_blank" rel="noopener"><img src="${esc(fotos[r])}" alt="${alt}" title="${alt}"

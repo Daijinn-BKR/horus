@@ -160,6 +160,19 @@ async function falso(route) {
     assert.deepStrictEqual(errores, []);
     console.log("OK 3: cliente nuevo sin RUT desde la barra de planos y subirle un plano");
   } catch (e) { fallo = true; console.log("FALLA 3:", e.message); }
+  // 4. Íconos automáticos: botones según su texto (el ícono reemplaza al "+"), de nuevo si el texto cambia, y en el título
+  try {
+    await page.goto(base + "index.html#/servicios");
+    const nuevo = page.locator("a.btn", { hasText: "Nuevo servicio" });
+    await nuevo.locator("svg").waitFor({ state: "attached", timeout: 5000 });
+    assert.strictEqual((await nuevo.textContent()).trim(), "Nuevo servicio");
+    await page.locator("#btn-planos").evaluate((b) => { b.textContent = "Planos"; });
+    await page.locator("#btn-planos svg").waitFor({ state: "attached", timeout: 5000 });
+    await page.goto(base + "index.html#/servicios/calendario");
+    await page.locator("h1.con-ico svg").waitFor({ state: "attached", timeout: 5000 });
+    assert.deepStrictEqual(errores, []);
+    console.log("OK 4: íconos en botones (también al cambiar el texto) y en el título");
+  } catch (e) { fallo = true; console.log("FALLA 4:", e.message); }
   await browser.close();
   process.exit(fallo ? 1 : 0);
 })();
