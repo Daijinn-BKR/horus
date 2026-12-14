@@ -6,7 +6,7 @@ import {
 } from "./nucleo.js";
 import { fichaLimitadaHTML } from "./publico.js";
 import { subirMedios, pintarMedios, borrarMedio } from "./medios.js";
-import { solicitudHTML, activarSolicitudes } from "./solicitudes.js";
+import { solicitudHTML, activarSolicitudes, marcarMedios } from "./solicitudes.js";
 
 const BUCKET = "equipos";
 
@@ -197,7 +197,7 @@ async function ficha(id, refresco = false) {
     <div class="fila-acciones">
       <a class="btn primary" href="#/equipos/${encodeURIComponent(e.id)}/editar">Editar</a>
       ${esAdmin() ? `<button type="button" class="peligro" id="btn-eliminar">Eliminar equipo</button>` : ""}
-      ${solicitudHTML("equipos", e.id, `Equipo ${e.id} · ${nombreCliente(e)}`)}
+      ${solicitudHTML("equipos", e.id, `Equipo ${e.id} · ${nombreCliente(e)}`, true)}
     </div>
     <p class="muted small">Creado ${fecha(e.creado_en)} · Última modificación ${fecha(e.actualizado_en)}</p>`);
 
@@ -376,11 +376,12 @@ async function cargarMedios(id) {
   await pintarMedios({
     bucket: BUCKET, cf, cv, alt: "Foto del equipo", vacioFotos: "Sin fotos.", vacioVideos: "Sin videos.",
     items: [...f.data.map((x) => ({ ...x, tipo: "foto" })), ...v.data.map((x) => ({ ...x, tipo: "video" }))],
-    puedeQuitar: () => esAdmin(),
+    puedeQuitar: () => esAdmin(), marca: (x) => `${TABLA[x.tipo]}:${x.id}`,
     alQuitar: async (x) => {
       if (await borrarMedio(BUCKET, x, () => sb.from(TABLA[x.tipo]).delete().eq("id", x.id).select("id"))) cargarMedios(id);
     },
   });
+  marcarMedios();
 }
 
 async function subirArchivos(e, files, tipo) {

@@ -101,8 +101,8 @@ export async function subirMedios({ bucket, carpeta, files, tipo, registrar }) {
 }
 
 // Pinta las fotos en cf, los videos en cv y los audios en ca (los que no se pasen, no se pintan). items: [{ ruta, tipo, ... }].
-// puedeQuitar(x) muestra la ✕; alQuitar(x) se llama al tocarla.
-export async function pintarMedios({ bucket, items, cf, cv, ca, alt = "", vacioFotos = "", vacioVideos = "", vacioAudios = "", puedeQuitar, alQuitar }) {
+// puedeQuitar(x) muestra la ✕; alQuitar(x) se llama al tocarla. marca(x), si se pasa, queda en data-sol-medio (solicitudes.js).
+export async function pintarMedios({ bucket, items, cf, cv, ca, alt = "", vacioFotos = "", vacioVideos = "", vacioAudios = "", puedeQuitar, alQuitar, marca }) {
   const firmadas = {};
   if (items.length) {
     const { data, error } = await sb.storage.from(bucket).createSignedUrls(items.map((x) => x.ruta), 3600);
@@ -111,16 +111,17 @@ export async function pintarMedios({ bucket, items, cf, cv, ca, alt = "", vacioF
   const cajas = [cf, cv, ca].filter(Boolean);
   if (!cajas.some((c) => c.isConnected)) return; // el usuario cambió de pantalla
   const url = (x) => esc(firmadas[x.ruta] || "");
+  const m = (x) => (marca ? ` data-sol-medio="${esc(marca(x))}"` : "");
   const quitar = (x, i) => (puedeQuitar(x)
     ? `<button type="button" class="quitar" data-i="${i}" aria-label="Borrar ${x.tipo}">✕</button>` : "");
   const html = (tipo, fn, vacio) => {
     const l = items.map((x, i) => [x, i]).filter(([x]) => x.tipo === tipo);
     return l.length ? l.map(([x, i]) => fn(x, i)).join("") : vacio ? `<p class="muted small" style="grid-column:1/-1;margin:0">${esc(vacio)}</p>` : "";
   };
-  if (cf) cf.innerHTML = html("foto", (x, i) => `<figure><a href="${url(x) || "#"}" target="_blank" rel="noopener">
+  if (cf) cf.innerHTML = html("foto", (x, i) => `<figure${m(x)}><a href="${url(x) || "#"}" target="_blank" rel="noopener">
     <img loading="lazy" src="${url(x)}" alt="${esc(alt)}"></a>${quitar(x, i)}</figure>`, vacioFotos);
-  if (cv) cv.innerHTML = html("video", (x, i) => `<figure><video controls preload="metadata" playsinline src="${url(x)}"></video>${quitar(x, i)}</figure>`, vacioVideos);
-  if (ca) ca.innerHTML = html("audio", (x, i) => `<div class="audio-item"><audio controls preload="metadata" src="${url(x)}"></audio>${quitar(x, i)}</div>`, vacioAudios);
+  if (cv) cv.innerHTML = html("video", (x, i) => `<figure${m(x)}><video controls preload="metadata" playsinline src="${url(x)}"></video>${quitar(x, i)}</figure>`, vacioVideos);
+  if (ca) ca.innerHTML = html("audio", (x, i) => `<div class="audio-item"${m(x)}><audio controls preload="metadata" src="${url(x)}"></audio>${quitar(x, i)}</div>`, vacioAudios);
   for (const b of cajas.flatMap((c) => [...c.querySelectorAll(".quitar")])) b.onclick = () => alQuitar(items[+b.dataset.i]);
 }
 

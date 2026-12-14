@@ -173,6 +173,16 @@ tr:hover button.lapiz, button.lapiz:focus-visible { opacity: 1; }
 .quitar { position: absolute; top: 4px; right: 4px; min-height: 32px; padding: 4px 9px; border-radius: 999px;
   background: rgba(0,0,0,.6); color: #fff; border: none; }
 .subir input { display: none; }
+/* Solicitud de eliminación de una foto o video del equipo */
+.sol-marca { position: absolute; left: 4px; bottom: 4px; }
+.sol-que { border: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+.sol-que legend { font-weight: 600; margin-bottom: 4px; }
+.sol-medios-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; margin-bottom: 8px; }
+.sol-medio { padding: 0; aspect-ratio: 1; overflow: hidden; border: 3px solid transparent; border-radius: 8px; background: var(--line); }
+.sol-medio[aria-pressed="true"] { border-color: var(--accent); }
+.sol-medio .sol-mini { width: 100%; height: 100%; }
+.sol-mini { width: 72px; height: 72px; object-fit: cover; border-radius: 6px; display: block; background: var(--line); }
+.sol-mini-w { float: left; margin: 0 10px 4px 0; }
 #lector { width: 100%; max-width: 480px; margin: 0 auto 12px; border-radius: var(--radius); overflow: hidden; background: #000; }
 
 /* ---------- Inventario ---------- */
