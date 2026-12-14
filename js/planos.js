@@ -2,7 +2,7 @@
 // - desde una visita: sus planos (se suben ahí), los del cliente sin visita y los de sus otras visitas;
 // - desde el botón "Planos" de Servicios: se elige el cliente, se suben planos sin visita y se ven los de sus visitas.
 // Planos de visita: servicio_archivos tipo "plano". Planos sin visita: cliente_planos. Fotos o PDF en el bucket "servicios".
-import { sb, H, $, $$, esc, aviso, msgError, fecha, esAdmin, clientesEmpresa } from "./nucleo.js";
+import { sb, H, $, $$, esc, aviso, msgError, fecha, esAdmin, clientesEmpresa, campoCliente, activarCampoCliente, clienteElegido } from "./nucleo.js";
 import { subirMedios, borrarMedio } from "./medios.js";
 
 const BUCKET = "servicios";
@@ -101,19 +101,20 @@ export function abrirPlanos(s, alCambiar) {
 
 // Desde el botón "Planos" de Servicios: se elige el cliente (parte con clienteId, si viene)
 export async function abrirPlanosCliente(clienteId, alCambiar) {
-  const emp = H.empresa?.id, clientes = await clientesEmpresa();
+  const emp = H.empresa?.id, inicial = clienteId ? (await clientesEmpresa()).find((c) => c.id === clienteId) : null;
+  // Mismo campo que en los formularios: busca por nombre o RUT, o crea un cliente nuevo (con o sin RUT)
   const d = barra("Planos", `
-    <label for="pl-cli">Cliente</label>
-    <select id="pl-cli"><option value="">Elige un cliente…</option>
-      ${clientes.map((c) => `<option value="${c.id}"${c.id === clienteId ? " selected" : ""}>${esc(c.nombre)}</option>`).join("")}</select>
+    <label for="pl-cli">Cliente</label>${campoCliente("pl-cli", inicial)}
     <div id="pl-cuerpo"></div>`, alCambiar);
   const cuerpo = $("#pl-cuerpo", d), sel = $("#pl-cli", d);
+  activarCampoCliente(sel);
   const cargar = async () => {
-    const cid = sel.value;
+    // Uno de RUT Clientes se registra como cliente de la empresa al elegirlo
+    const cid = sel.dataset.id || sel.dataset.rut ? await clienteElegido(sel) : null;
     if (!cid) { cuerpo.innerHTML = vacio("Elige un cliente para ver y subir sus planos."); return; }
     cuerpo.innerHTML = vacio("Cargando…");
     const r = await leer(cid);
-    if (!d.isConnected || sel.value !== cid) return; // cerró o eligió otro cliente mientras cargaba
+    if (!d.isConnected || sel.dataset.id !== cid) return; // cerró o eligió otro cliente mientras cargaba
     if (r.error) { cuerpo.innerHTML = vacio(esc(r.error)); return; }
     cuerpo.innerHTML = `<h3>Planos del cliente (sin visita)</h3>
       <div id="pl-cliente" class="planos">${r.cliente.length ? r.cliente.map((x) => tile(x, r.urls, "cliente_planos")).join("") : vacio("Sin planos del cliente.")}</div>

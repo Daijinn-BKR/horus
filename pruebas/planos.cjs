@@ -3,7 +3,7 @@ const { chromium } = require("playwright-core");
 const assert = require("assert");
 const base = "http://localhost:8765/";
 const UID = "00000000-0000-0000-0000-0000000000c0";
-const F = { subidas: [], inserts: [], cpInserts: [] };
+const F = { subidas: [], inserts: [], cpInserts: [], creados: [] };
 let CPLANOS = [];
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const exp = () => Math.floor(Date.now() / 1000) + 3600;
@@ -37,6 +37,8 @@ async function falso(route) {
   if (p === "/rest/v1/recordatorios") { const x = { hecho_en: new Date().toISOString() }; return json(obj ? x : [x]); }
   if (p === "/rest/v1/servicios") return json(SERVICIOS);
   if (p === "/rest/v1/clientes") return json([{ id: "c1", nombre: "SERLAC", empresa_id: "lafken" }, { id: "c2", nombre: "OTRO CLIENTE", empresa_id: "lafken" }]);
+  if (p === "/rest/v1/rpc/buscar_clientes") return json([{ id: "c1", rut: null, nombre: "SERLAC", comuna: null }].filter((c) => c.nombre.includes(body.p_texto.toUpperCase())));
+  if (p === "/rest/v1/rpc/crear_cliente") { F.creados.push(body); return json("c9"); }
   if (p === "/rest/v1/cliente_planos" && m === "POST") { F.cpInserts.push(body); CPLANOS.push({ id: "cp" + CPLANOS.length, ...body }); return json(null, 201); }
   if (p === "/rest/v1/cliente_planos") { const cli = url.searchParams.get("cliente_id")?.replace("eq.", ""); return json(CPLANOS.filter((x) => x.cliente_id === cli)); }
   if (p === "/rest/v1/servicio_archivos" && m === "POST") {
@@ -120,7 +122,8 @@ async function falso(route) {
     const d = page.locator("dialog.lateral[open]");
     await d.waitFor();
     assert.match(await d.innerText(), /Elige un cliente/);
-    await d.locator("#pl-cli").selectOption("c1");
+    await d.locator("#pl-cli").fill("serl");
+    await d.locator("#pl-cli-lista li", { hasText: "SERLAC" }).click();
     await d.locator("#pl-otras figure").nth(1).waitFor({ timeout: 5000 });
     const otras = await d.locator("#pl-otras").innerText();
     assert(otras.includes(F14) && otras.includes(F20) && otras.indexOf(F14) < otras.indexOf(F20), "las visitas no salen de la más nueva a la más antigua");
@@ -139,6 +142,24 @@ async function falso(route) {
     assert.deepStrictEqual(errores, []);
     console.log("OK 2: botón Planos de arriba, planos del cliente sin visita y verlos desde la visita");
   } catch (e) { fallo = true; console.log("FALLA 2:", e.message); }
+  // 3. Cliente nuevo sin RUT desde la barra: se crea y se le sube un plano
+  try {
+    await page.locator("dialog.lateral[open] [data-cerrar]").click();
+    await page.locator("#btn-planos").click();
+    const d = page.locator("dialog.lateral[open]");
+    await d.locator("#pl-cli").fill("Obra Nueva");
+    await d.locator("#pl-cli-lista li", { hasText: "Crear cliente nuevo" }).click();
+    const n = page.locator("#dlg-cliente-nuevo[open]");
+    await n.locator("#cn-sin-rut").check();
+    await n.locator("button[type=submit]").click();
+    await d.locator("#pl-subir").waitFor({ state: "attached", timeout: 5000 });
+    assert.deepStrictEqual(F.creados, [{ p_empresa: "lafken", p_nombre: "Obra Nueva", p_rut: null }]);
+    await d.locator("#pl-subir").setInputFiles({ name: "obra.png", mimeType: "image/png", buffer: PNG });
+    await d.locator("#pl-cliente figure").waitFor({ timeout: 5000 });
+    assert.match(F.subidas[F.subidas.length - 1].ruta, /^lafken\/clientes\/c9\//);
+    assert.deepStrictEqual(errores, []);
+    console.log("OK 3: cliente nuevo sin RUT desde la barra de planos y subirle un plano");
+  } catch (e) { fallo = true; console.log("FALLA 3:", e.message); }
   await browser.close();
   process.exit(fallo ? 1 : 0);
 })();
