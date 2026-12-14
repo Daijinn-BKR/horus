@@ -69,6 +69,7 @@ async function lista() {
       <input id="buscar" type="search" placeholder="Buscar por cliente, motor, encargado o ID…" aria-label="Buscar">
       ${filtroClienteFechas("eq", clientes)}
       <select id="f-estado" aria-label="Estado"></select>
+      <button type="button" id="btn-entregados" aria-pressed="false">Ver entregados</button>
     </div>
     <div id="fuera"></div>
     <p id="conteo" class="muted small"></p>
@@ -81,10 +82,12 @@ async function lista() {
   };
   const pintar = () => {
     const q = $("#buscar").value.trim().toLowerCase(), est = $("#f-estado").value;
-    const l = vistos = equipos.filter((e) => (!est || e.estado === est) && pasaClienteFechas("eq", e.cliente_id, e.creado_en) &&
+    // Los entregados se ocultan, salvo que se pidan con el botón o eligiendo ese estado en el filtro
+    const ocultos = verEntregados || est ? 0 : equipos.filter(entregado).length;
+    const l = vistos = equipos.filter((e) => (!est || e.estado === est) && (verEntregados || est || !entregado(e)) && pasaClienteFechas("eq", e.cliente_id, e.creado_en) &&
       (!q || [e.id, nombreCliente(e), e.tipo_motor, e.tipo_voltaje, e.tipo_mantenimiento, e.encargados]
         .some((v) => String(v ?? "").toLowerCase().includes(q))));
-    $("#conteo").textContent = `${l.length} de ${equipos.length} equipos`;
+    $("#conteo").textContent = `${l.length} de ${equipos.length} equipos` + (ocultos ? ` · ${ocultos} entregado${ocultos === 1 ? "" : "s"} oculto${ocultos === 1 ? "" : "s"}` : "");
     $("#lista").innerHTML = l.length ? l.map((e) => `
       <a class="tarjeta ficha-equipo" href="#/equipos/${encodeURIComponent(e.id)}">
         <div class="t-top"><span class="muted small">ID ${esc(e.id)}</span>${chipEstado(e.estado)}</div>
@@ -98,7 +101,14 @@ async function lista() {
       </a>`).join("")
       : `<p class="vacio">${equipos.length ? "No hay equipos que coincidan." : "Todavía no hay equipos. Toca “+ Nuevo equipo”."}</p>`;
   };
-  let vistos = [];
+  let vistos = [], verEntregados = false;
+  const entregado = (e) => /^entregado/i.test(e.estado || "");
+  $("#btn-entregados").onclick = (ev) => {
+    verEntregados = !verEntregados;
+    ev.currentTarget.textContent = verEntregados ? "Ocultar entregados" : "Ver entregados";
+    ev.currentTarget.setAttribute("aria-pressed", verEntregados);
+    pintar();
+  };
   estados(); pintar();
   ["#buscar", "#f-estado", "#eq-cli", "#eq-desde", "#eq-hasta"].forEach((s) => $(s).addEventListener("input", pintar));
   $("#btn-csv").onclick = () => exportarCSV(vistos);
