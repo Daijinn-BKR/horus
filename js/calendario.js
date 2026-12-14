@@ -5,6 +5,7 @@ import {
   sb, H, $, $$, esc, aviso, msgError, vista, cargando, fecha, hoy, opcionesServicio, esJefe, esAdmin,
   campoCliente, activarCampoCliente, clienteElegido, moduloActivo, normalizarRut, olvidarClientes,
 } from "./nucleo.js";
+import { panelPushHTML, activarPanelPush } from "./avisos-push.js";
 import { solicitudHTML, activarSolicitudes, contarSolicitudes } from "./solicitudes.js";
 
 export const rutas = [
@@ -123,6 +124,7 @@ async function avisos() {
     }
   } catch (e) { vista(`<p class="vacio">${esc(msgError(e))}</p>`); return; }
   const v = vista(`<h1>Avisos</h1>
+    ${panelPushHTML()}
     ${facturas !== null ? avisoFacturasHTML(facturas) : ""}
     ${nSol ? `<div class="panel"><h2>Solicitudes de eliminación <span class="chip warn">${nSol}</span></h2>
       <a class="btn primary" href="#/admin/solicitudes">Revisar solicitudes</a></div>` : ""}
@@ -138,6 +140,7 @@ async function avisos() {
         <div><strong>${esc(p.cliente)}</strong> · ${esc(p.tipo)}<div class="muted small">próxima: <b>${fecha(p.proxima)}</b></div></div>
         <div class="acciones" style="margin:0">${cuando(p)}</div></div></div>`).join("") : `<p class="muted">No hay visitas próximas.</p>`}</div>
       <a class="btn" href="#/servicios/calendario">Ver calendario</a></div>` : ""}`);
+  activarPanelPush(v);
   const sf = $("[data-sin-facturas]", v);
   if (sf) sf.onclick = async () => { sf.disabled = true; if (await sinFacturasNuevas()) avisos(); else sf.disabled = false; };
   $("#av-rut", v).onclick = async (ev) => {

@@ -4,6 +4,7 @@ import {
   esAdmin, esStaff, esJefe, esCliente, limpiarVista, cerrarLector, sinAcceso, olvidarClientes, aviso, msgError,
   esErrorDeRed, guardarCopia, leerCopia, borrarCopias, siHaySenal,
 } from "./nucleo.js";
+import { quitarPushAlSalir } from "./avisos-push.js";
 import { pendientes as colaPendientes } from "./cola.js";
 import * as equipos from "./equipos.js";
 import * as inventario from "./inventario.js";
@@ -386,6 +387,7 @@ $("#btn-salir").addEventListener("click", async () => {
   if (n && !confirm(`Tienes ${n === 1 ? "1 servicio guardado" : `${n} servicios guardados`} sin señal que todavía no se ${n === 1 ? "envía" : "envían"}. `
     + "Quedan en este celular y se enviarán cuando vuelvas a entrar con tu cuenta. ¿Salir igual?")) return;
   await cerrarLector();
+  await quitarPushAlSalir();
   await sb.auth.signOut();
   borrarCopias();
   location.hash = "#/";
