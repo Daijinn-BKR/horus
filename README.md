@@ -216,6 +216,7 @@ los eventos `nivel_alto` / `nivel_bajo` salen de las alarmas **Set Max / Set Min
 | `supabase/schema.sql` | Tablas, permisos por rol, funciones, historial de cambios |
 | `supabase/functions/usuarios/` | Crear usuarios y cambiar claves desde la app |
 | `supabase/pruebas.sql`, `pruebas_base.sql` | Pruebas de permisos (GitHub Actions las corre en cada cambio de `supabase/`) |
+| `pruebas/` | Pruebas en el navegador contra un Supabase falso, más las de permisos en Docker. Primera vez: `cd pruebas && npm install && npm run preparar`; después `./correr.sh`. Necesita Docker e internet (librerías desde CDN) |
 | `migracion/` | Copia los datos de las 3 bases antiguas |
 | `sala-bombas/` | Firmware ESP32 y simulador |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Instalación como app |

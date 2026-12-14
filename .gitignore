@@ -21,3 +21,7 @@ sala-bombas/firmware/**/config.h
 
 # Grafo de conocimiento (graphify), solo local
 graphify-out/
+
+# Pruebas: navegador descargado y lock local
+pruebas/.navegadores/
+pruebas/package-lock.json

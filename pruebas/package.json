@@ -1,0 +1,12 @@
+{
+  "name": "horus-pruebas",
+  "private": true,
+  "description": "Pruebas de Horus en el navegador (Playwright contra un Supabase falso) y de la base (Postgres en Docker)",
+  "scripts": {
+    "preparar": "PLAYWRIGHT_BROWSERS_PATH=.navegadores playwright-core install chromium-headless-shell",
+    "test": "./correr.sh"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.0"
+  }
+}
