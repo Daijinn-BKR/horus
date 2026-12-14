@@ -61,6 +61,12 @@ async function preparar(file, tipo) {
     if (file.size > MAX_VIDEO) throw new Error(`“${file.name}” pesa más de 50 MB.`);
     return { tipo, blob: file, ext: ext || "webm", contentType };
   }
+  if (tipo === "plano" && (file.type === "application/pdf" || ext === "pdf")) {
+    if (file.size > MAX_VIDEO) throw new Error(`“${file.name}” pesa más de 50 MB.`);
+    // con su tipo explícito: algunos celulares no lo informan y el bucket rechazaría el archivo sin tipo
+    return { tipo, blob: new Blob([file], { type: "application/pdf" }), ext: "pdf", contentType: "application/pdf" };
+  }
+  if (tipo === "plano" && !file.type.startsWith("image/") && !TIPOS_FOTO[ext]) throw new Error(`“${file.name}” no es un plano (usa una foto o un PDF).`);
   if (tipo === "video") {
     const contentType = tipoValido(TIPOS_VIDEO, file.type) || TIPOS_VIDEO[ext];
     if (!contentType) throw new Error(`“${file.name}” no es un video.`);
@@ -69,7 +75,7 @@ async function preparar(file, tipo) {
     if (blob !== file) return { tipo, blob, ext: "mp4", contentType: "video/mp4" };
     return { tipo, blob: file, ext: ext || "mp4", contentType };
   }
-  const blob = await reducirImagen(file);
+  const blob = await reducirImagen(file, tipo === "plano" ? 3200 : 1600); // los planos más grandes, para que se lean
   if (blob !== file) return { tipo, blob, ext: "jpg", contentType: "image/jpeg" };
   const contentType = tipoValido(TIPOS_FOTO, file.type) || TIPOS_FOTO[ext];
   if (!contentType) throw new Error(`“${file.name}” no es una foto (usa JPG, PNG, WEBP, GIF o HEIC).`);
@@ -128,7 +134,7 @@ export async function pintarMedios({ bucket, items, cf, cv, ca, alt = "", vacioF
 // Borra el archivo y después su fila (el permiso del archivo se revisa contra la fila, por eso va primero).
 // borrarFila() debe devolver las filas borradas (.delete()...select("id")): si no borró ninguna, no había permiso.
 export async function borrarMedio(bucket, x, borrarFila) {
-  if (!confirm({ video: "¿Borrar este video?", audio: "¿Borrar este audio?" }[x.tipo] || "¿Borrar esta foto?")) return false;
+  if (!confirm({ video: "¿Borrar este video?", audio: "¿Borrar este audio?", plano: "¿Borrar este plano?" }[x.tipo] || "¿Borrar esta foto?")) return false;
   const st = await sb.storage.from(bucket).remove([x.ruta]);
   if (st.error) { aviso(msgError(st.error), true); return false; }
   const { data, error } = await borrarFila();

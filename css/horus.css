@@ -204,6 +204,16 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius); background
   padding: 20px; width: min(460px, calc(100% - 24px)); }
 dialog::backdrop { background: rgba(0,0,0,.45); }
 dialog h2 { margin-bottom: 4px; }
+/* Barra lateral (Planos de un servicio) */
+dialog.lateral { margin: 0 0 0 auto; height: 100dvh; max-height: 100dvh; width: min(460px, 100vw); max-width: 100vw;
+  border-radius: 0; border-width: 0 0 0 1px; overflow-y: auto; }
+.lateral-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.lateral h3 { margin: 18px 0 8px; font-size: 15px; }
+.planos { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; margin-bottom: 8px; }
+.planos figure { position: relative; margin: 0; aspect-ratio: 1; border-radius: 8px; overflow: hidden; background: var(--line); }
+.planos img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.plano-pdf { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; font-weight: 700;
+  font-size: 18px; text-decoration: none; color: var(--text); }
 dialog .pie { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; flex-wrap: wrap; }
 .radios { display: flex; gap: 8px; }
 .radios label { flex: 1; margin: 0; display: flex; gap: 6px; align-items: center; justify-content: center;

@@ -8,6 +8,7 @@ import { subirMedios, pintarMedios, borrarMedio } from "./medios.js";
 import { olvidarAvisos, sumar, habil } from "./calendario.js";
 import { pendientes, guardarPendiente, quitarPendiente, pedirGuardadoPersistente } from "./cola.js";
 import { informeServicio } from "./informe.js";
+import { abrirPlanos } from "./planos.js";
 import { solicitudHTML, activarSolicitudes } from "./solicitudes.js";
 
 export const rutas = [
@@ -23,6 +24,7 @@ const visitaTxt = (s) => (s.visitas > 1 ? `Visita ${s.visita} de ${s.visitas}` :
 const serie = (s) => s.serie_id || s.id;
 const tags = (s) => `<div class="tags">${s.tipos.map((t) => `<span class="chip info">${esc(etiquetaTipo(t, s))}</span>`).join("")}</div>`;
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+const nPlanos = (s) => (s.servicio_archivos || []).filter((x) => x.tipo === "plano").length;
 
 // GPS del celular al registrar un servicio. Nunca falla: si no hay ubicación, devuelve el motivo.
 const ubicacionActual = () => new Promise((ok) => {
@@ -205,7 +207,7 @@ async function lista() {
     const hechas = new Set([...data, ...pend.map((p) => ({ ...p.fila, id: p.id }))].map((s) => serie(s) + ":" + s.visita));
     const falta = (s) => s.visita < s.visitas && !hechas.has(serie(s) + ":" + (s.visita + 1));
     const archivos = (s) => {
-      const nv = s.servicio_archivos.filter((x) => x.tipo === "video").length, na = s.servicio_archivos.length - nv;
+      const nv = s.servicio_archivos.filter((x) => x.tipo === "video").length, na = s.servicio_archivos.filter((x) => x.tipo === "audio").length;
       return nv || na ? `<div class="muted small">${[nv && plural(nv, "video", "videos"), na && plural(na, "audio", "audios")].filter(Boolean).join(" · ")}
         · <a href="#/servicios/${s.id}/editar">ver</a></div>` : "";
     };
@@ -219,6 +221,7 @@ async function lista() {
           <div class="acciones" style="margin:0">
             <a class="btn chico" href="#/servicios/${s.id}/editar">Editar</a>
             <button type="button" class="chico" data-pdf="${s.id}">Informe PDF</button>
+            <button type="button" class="chico" data-planos="${s.id}">Planos${nPlanos(s) ? " · " + nPlanos(s) : ""}</button>
             ${falta(s) ? `<a class="btn primary chico" href="#/servicios/${s.id}/siguiente">Iniciar ${ORDINAL[s.visita + 1] || "siguiente"} visita</a>` : ""}
             ${esAdmin() ? `<button class="peligro chico" data-del="${s.id}">Eliminar</button>` : ""}
             ${solicitudHTML("servicios", s.id, `Servicio ${fecha(s.fecha)} · ${s.clientes?.nombre || ""}`)}
@@ -236,6 +239,10 @@ async function lista() {
           loading="lazy" style="margin:8px 8px 0 0;max-width:160px;max-height:120px;border-radius:8px;object-fit:cover"></a>`).join("")}
       </div>`).join("") : `<p class="vacio">${ocultos ? "No hay servicios en curso ni terminados en el último mes." : "Sin servicios registrados."}</p>`;
     activarSolicitudes($("#lista"));
+    $$("#lista [data-planos]").forEach((b) => (b.onclick = () => {
+      const x = datos.find((y) => y.id === b.dataset.planos);
+      if (x) abrirPlanos(x, cargar);
+    }));
     $$("#lista [data-pdf]").forEach((b) => (b.onclick = () => {
       const x = datos.find((y) => y.id === b.dataset.pdf);
       if (x) informeServicio(x.serie_id || x.id);
