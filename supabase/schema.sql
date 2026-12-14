@@ -2315,4 +2315,62 @@ create policy "sol_pedir"  on solicitudes_borrado for insert to authenticated
   with check (es_staff(empresa_id) and pedido_por = auth.uid());
 create policy "sol_decidir" on solicitudes_borrado for update to authenticated using (es_admin()) with check (es_admin());
 
+-- ---------- AVISOS PUSH: visitas atrasadas al celular del personal (Edge Function avisos-push + pg_cron) ----------
+-- Cada celular que activa los avisos queda aquí. Sin políticas: solo se toca con las funciones de abajo.
+create table if not exists push_suscripciones (
+  endpoint    text primary key,
+  p256dh      text not null,
+  auth        text not null,
+  usuario_id  uuid not null references perfiles(id) on delete cascade,
+  creado_en   timestamptz not null default now()
+);
+call horus_preparar_rls(array['push_suscripciones']);
+
+-- Activa los avisos en este celular (si el celular era de otra persona, pasa a quien llama)
+create or replace function push_suscribir(p_endpoint text, p_p256dh text, p_auth text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then raise exception 'Inicia sesión' using errcode = '42501'; end if;
+  if p_endpoint !~ '^https://' or length(p_endpoint) > 1000 or length(coalesce(p_p256dh, '')) not between 1 and 200
+     or length(coalesce(p_auth, '')) not between 1 and 200 then
+    raise exception 'Suscripción no válida';
+  end if;
+  insert into push_suscripciones (endpoint, p256dh, auth, usuario_id) values (p_endpoint, p_p256dh, p_auth, auth.uid())
+  on conflict (endpoint) do update set p256dh = excluded.p256dh, auth = excluded.auth, usuario_id = excluded.usuario_id, creado_en = now();
+end $$;
+create or replace function push_desuscribir(p_endpoint text) returns void
+language sql security definer set search_path = public as $$
+  delete from push_suscripciones where endpoint = p_endpoint and usuario_id = auth.uid();
+$$;
+revoke execute on function push_suscribir(text, text, text) from anon, public;
+revoke execute on function push_desuscribir(text) from anon, public;
+grant  execute on function push_suscribir(text, text, text) to authenticated;
+grant  execute on function push_desuscribir(text) to authenticated;
+
+-- Para la Edge Function (solo service_role): visitas atrasadas (fecha de Chile) de cada empresa con servicios,
+-- igual que la campanita: planes activos vencidos y siguientes visitas vencidas.
+create or replace function push_atrasadas() returns table (empresa_id text, cliente text, proxima date)
+language sql stable security definer set search_path = public as $$
+  with hoy as (select (now() at time zone 'America/Santiago')::date as d),
+       emp as (select id from empresas where 'servicios' = any(modulos))
+  select x.empresa_id, x.cliente, x.proxima from (
+    select e.id as empresa_id, p.cliente, p.proxima from emp e cross join lateral proximas_visitas(e.id) p
+     where p.activo and p.proxima < (select d from hoy)
+    union all
+    select e.id, s.cliente, s.proxima from emp e cross join lateral visitas_siguientes(e.id) s
+     where s.proxima < (select d from hoy)
+  ) x order by 1, 3, 2;
+$$;
+-- Celulares de jefes y operarios activos de las empresas con servicios
+create or replace function push_destinos() returns table (empresa_id text, endpoint text, p256dh text, auth text)
+language sql stable security definer set search_path = public as $$
+  select p.empresa_id, s.endpoint, s.p256dh, s.auth
+    from push_suscripciones s join perfiles p on p.id = s.usuario_id join empresas e on e.id = p.empresa_id
+   where p.activo and p.rol in ('jefe','operario') and 'servicios' = any(e.modulos);
+$$;
+revoke execute on function push_atrasadas() from anon, authenticated, public;
+revoke execute on function push_destinos() from anon, authenticated, public;
+grant  execute on function push_atrasadas() to service_role;
+grant  execute on function push_destinos() to service_role;
+
 notify pgrst, 'reload schema';

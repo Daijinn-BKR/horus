@@ -914,5 +914,85 @@ do $$ begin
 end $$;
 reset role;
 
+-- ---------- Avisos push: suscripciones, visitas atrasadas y destinos ----------
+select set_config('request.jwt.claim.sub', '', true);
+insert into clientes (id, empresa_id, nombre) values
+  ('00000000-0000-0000-0000-0000000000d1', 'lafken', 'Push Plan Atrasado'),
+  ('00000000-0000-0000-0000-0000000000d2', 'lafken', 'Push Plan Inactivo'),
+  ('00000000-0000-0000-0000-0000000000d3', 'lafken', 'Push Plan Futuro'),
+  ('00000000-0000-0000-0000-0000000000d4', 'lafken', 'Push Siguiente Atrasada'),
+  ('00000000-0000-0000-0000-0000000000d5', 'omega',  'Push Omega');
+insert into planes_visita (empresa_id, cliente_id, tipo, cada, inicio, activo) values
+  ('lafken', '00000000-0000-0000-0000-0000000000d1', 'Desratización', 2, '2026-01-05', true),
+  ('lafken', '00000000-0000-0000-0000-0000000000d2', 'Desratización', 2, '2026-01-05', false),
+  ('lafken', '00000000-0000-0000-0000-0000000000d3', 'Desratización', 2, '2099-01-05', true),
+  ('omega',  '00000000-0000-0000-0000-0000000000d5', 'Desratización', 2, '2026-01-05', true);
+insert into servicios (empresa_id, cliente_id, fecha, tipos, visita, visitas, proxima_fecha) values
+  ('lafken', '00000000-0000-0000-0000-0000000000d4', '2026-01-02', '{Desratización}', 1, 2, '2026-01-20');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000001b', true);  -- operario de Lafken
+set local role authenticated;
+do $$ declare ok boolean; begin
+  perform push_suscribir('https://push.ejemplo.cl/abc', 'clave-p256dh', 'clave-auth');
+  ok := false;
+  begin perform push_suscribir('http://push.ejemplo.cl/x', 'k', 'a'); exception when others then ok := true; end;
+  if not ok then raise exception 'FALLA: se aceptó un endpoint sin https'; end if;
+  ok := false;
+  begin perform push_suscribir('https://' || repeat('x', 1000), 'k', 'a'); exception when others then ok := true; end;
+  if not ok then raise exception 'FALLA: se aceptó un endpoint demasiado largo'; end if;
+  ok := false;
+  begin perform * from push_atrasadas(); exception when insufficient_privilege then ok := true; end;
+  if not ok then raise exception 'FALLA: el personal puede leer push_atrasadas'; end if;
+  ok := false;
+  begin perform * from push_destinos(); exception when insufficient_privilege then ok := true; end;
+  if not ok then raise exception 'FALLA: el personal puede leer push_destinos'; end if;
+  raise notice 'OK: el operario suscribe su celular y no lee los datos del envío';
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);  -- operario de Omega
+set local role authenticated;
+do $$ begin
+  perform push_desuscribir('https://push.ejemplo.cl/abc');   -- no es suyo: no lo borra
+  perform push_suscribir('https://push.ejemplo.cl/omega', 'k', 'a');
+  raise notice 'OK: otro usuario no borra la suscripción ajena';
+end $$;
+reset role;
+do $$ declare n int; begin
+  if (select usuario_id from push_suscripciones where endpoint = 'https://push.ejemplo.cl/abc')
+     is distinct from '00000000-0000-0000-0000-00000000001b' then
+    raise exception 'FALLA: la suscripción no quedó a nombre del operario de Lafken (o la borró otro)';
+  end if;
+  set local role service_role;
+  select count(*) into n from push_atrasadas() where cliente like 'Push %';
+  if n <> 2 or not exists (select 1 from push_atrasadas() where cliente = 'Push Plan Atrasado' and empresa_id = 'lafken')
+            or not exists (select 1 from push_atrasadas() where cliente = 'Push Siguiente Atrasada' and proxima = '2026-01-20') then
+    raise exception 'FALLA: push_atrasadas no trae solo el plan activo vencido y la siguiente visita vencida de Lafken (%)',
+      (select json_agg(a) from push_atrasadas() a where cliente like 'Push %');
+  end if;
+  if (select array_agg(endpoint order by endpoint) from push_destinos()) is distinct from array['https://push.ejemplo.cl/abc'] then
+    raise exception 'FALLA: push_destinos debe traer solo el celular del personal de Lafken (%)', (select json_agg(d) from push_destinos() d);
+  end if;
+  reset role;
+  raise notice 'OK: atrasadas y destinos solo de empresas con servicios';
+end $$;
+-- El celular pasa a otra persona: al suscribir de nuevo queda a su nombre; desuscribir lo borra
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);
+set local role authenticated;
+select push_suscribir('https://push.ejemplo.cl/abc', 'k2', 'a2');
+reset role;
+do $$ begin
+  if (select usuario_id from push_suscripciones where endpoint = 'https://push.ejemplo.cl/abc') <> '00000000-0000-0000-0000-00000000000c' then
+    raise exception 'FALLA: el celular no pasó a la nueva persona';
+  end if;
+end $$;
+set local role authenticated;
+select push_desuscribir('https://push.ejemplo.cl/abc');
+reset role;
+do $$ begin
+  if exists (select 1 from push_suscripciones where endpoint = 'https://push.ejemplo.cl/abc') then
+    raise exception 'FALLA: desuscribir no borró la suscripción propia';
+  end if;
+  raise notice 'OK: el celular cambia de dueño y se desuscribe';
+end $$;
+
 rollback;
 \echo 'Todas las pruebas pasaron.'
