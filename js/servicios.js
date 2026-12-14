@@ -8,7 +8,7 @@ import { subirMedios, pintarMedios, borrarMedio } from "./medios.js";
 import { olvidarAvisos, sumar, habil } from "./calendario.js";
 import { pendientes, guardarPendiente, quitarPendiente, pedirGuardadoPersistente } from "./cola.js";
 import { informeServicio } from "./informe.js";
-import { abrirPlanos } from "./planos.js";
+import { abrirPlanos, abrirPlanosCliente } from "./planos.js";
 import { solicitudHTML, activarSolicitudes } from "./solicitudes.js";
 
 export const rutas = [
@@ -155,6 +155,7 @@ async function lista() {
     <div class="acciones">
       <a class="btn primary" href="#/servicios/nuevo">+ Nuevo servicio</a>
       <a class="btn" href="#/servicios/calendario">Calendario</a>
+      <button type="button" id="btn-planos">Planos</button>
       <button id="btn-csv">Exportar CSV</button>
     </div>
     <div id="pend"></div>
@@ -265,6 +266,7 @@ async function lista() {
   document.addEventListener("horus-pendientes", alEnviar);
   alSalirDeVista(() => document.removeEventListener("horus-pendientes", alEnviar));
   pintarPendientes();
+  $("#btn-planos").onclick = () => abrirPlanosCliente($("#h-cli").value || null, cargar);
   $("#btn-csv").onclick = () => descargarCSV(nombreCSV("servicios", "h"),
     ["Fecha", "IV", "CSI", "Visita", "Próxima visita", "Cliente", "Tipos", "Otros", "Personal",
       "Pegajosas agregadas", "Pegajosas quitadas", "Pegajosas del cliente", "Observaciones internas"],

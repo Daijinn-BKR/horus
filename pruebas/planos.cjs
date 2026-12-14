@@ -3,7 +3,8 @@ const { chromium } = require("playwright-core");
 const assert = require("assert");
 const base = "http://localhost:8765/";
 const UID = "00000000-0000-0000-0000-0000000000c0";
-const F = { subidas: [], inserts: [] };
+const F = { subidas: [], inserts: [], cpInserts: [] };
+let CPLANOS = [];
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const exp = () => Math.floor(Date.now() / 1000) + 3600;
 const sesion = () => ({ access_token: `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ sub: UID, exp: exp(), role: "authenticated", email: "op@x.cl" })}.firma`,
@@ -35,6 +36,9 @@ async function falso(route) {
   if (p === "/rest/v1/empresas") return json([{ id: "lafken", nombre: "Lafken", modulos: ["servicios"] }]);
   if (p === "/rest/v1/recordatorios") { const x = { hecho_en: new Date().toISOString() }; return json(obj ? x : [x]); }
   if (p === "/rest/v1/servicios") return json(SERVICIOS);
+  if (p === "/rest/v1/clientes") return json([{ id: "c1", nombre: "SERLAC", empresa_id: "lafken" }, { id: "c2", nombre: "OTRO CLIENTE", empresa_id: "lafken" }]);
+  if (p === "/rest/v1/cliente_planos" && m === "POST") { F.cpInserts.push(body); CPLANOS.push({ id: "cp" + CPLANOS.length, ...body }); return json(null, 201); }
+  if (p === "/rest/v1/cliente_planos") { const cli = url.searchParams.get("cliente_id")?.replace("eq.", ""); return json(CPLANOS.filter((x) => x.cliente_id === cli)); }
   if (p === "/rest/v1/servicio_archivos" && m === "POST") {
     F.inserts.push(body);
     PLANOS.push({ id: "n" + F.inserts.length, ...body, servicios: { cliente_id: "c1", fecha: "2026-12-14" } });
@@ -108,6 +112,33 @@ async function falso(route) {
     assert.deepStrictEqual(errores, []);
     console.log("OK 1: botón Planos, barra con esta visita y otras del cliente, subir PDF y rechazar lo que no es plano");
   } catch (e) { fallo = true; console.log("FALLA 1:", e.message); }
+
+  // 2. Botón Planos de arriba: elegir el cliente, subir un plano sin visita y ver los de sus visitas
+  try {
+    const [F14, F20] = await page.evaluate(async () => { const { fecha } = await import("/js/nucleo.js"); return [fecha("2026-12-14"), fecha("2026-11-20")]; });
+    await page.locator("#btn-planos").click();
+    const d = page.locator("dialog.lateral[open]");
+    await d.waitFor();
+    assert.match(await d.innerText(), /Elige un cliente/);
+    await d.locator("#pl-cli").selectOption("c1");
+    await d.locator("#pl-otras figure").nth(1).waitFor({ timeout: 5000 });
+    const otras = await d.locator("#pl-otras").innerText();
+    assert(otras.includes(F14) && otras.includes(F20) && otras.indexOf(F14) < otras.indexOf(F20), "las visitas no salen de la más nueva a la más antigua");
+    assert.match(await d.locator("#pl-cliente").innerText(), /Sin planos del cliente/);
+    await d.locator("#pl-subir").setInputFiles({ name: "local.png", mimeType: "image/png", buffer: PNG });
+    await d.locator("#pl-cliente figure").waitFor({ timeout: 5000 });
+    const sub = F.subidas[F.subidas.length - 1];
+    assert.match(sub.ruta, /^lafken\/clientes\/c1\/[0-9a-f-]{36}\.(jpg|png)$/);
+    assert.deepStrictEqual(F.cpInserts[0], { cliente_id: "c1", empresa_id: "lafken", ruta: sub.ruta });
+    await d.locator("button", { hasText: "Cerrar" }).click();
+    // Desde la visita se ve el plano del cliente, sin botón para subir ahí
+    await page.locator("#lista .tarjeta", { hasText: "SERLAC" }).filter({ hasText: F14 }).locator("[data-planos]").click();
+    await d.locator("#pl-cliente figure").waitFor({ timeout: 5000 });
+    assert.strictEqual(await d.locator("#pl-cliente input[type=file]").count(), 0);
+    assert.strictEqual(await d.locator("input[type=file]").count(), 1); // solo el de esta visita
+    assert.deepStrictEqual(errores, []);
+    console.log("OK 2: botón Planos de arriba, planos del cliente sin visita y verlos desde la visita");
+  } catch (e) { fallo = true; console.log("FALLA 2:", e.message); }
   await browser.close();
   process.exit(fallo ? 1 : 0);
 })();
