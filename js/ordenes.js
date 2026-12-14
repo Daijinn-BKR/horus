@@ -5,6 +5,7 @@ import {
   clientesEmpresa, filtroClienteFechas, pasaClienteFechas, nombreCSV, checksPersonal, fotosPersonal, campoCliente, activarCampoCliente, clienteElegido, esAdmin, esJefe, alSalirDeVista,
 } from "./nucleo.js";
 import { subirMedios, pintarMedios, borrarMedio } from "./medios.js";
+import { solicitudHTML, activarSolicitudes } from "./solicitudes.js";
 
 const BUCKET = "ordenes"; // fotos y videos: <empresa>/<orden>/<archivo>
 
@@ -158,6 +159,7 @@ async function ficha(id) {
         <button type="button" id="ot-devolver">Devolver</button>` : ""}
       ${puedeEditar ? `<a class="btn" href="#/ordenes/${o.id}/editar">Editar</a>` : ""}
       ${esAdmin() ? `<button type="button" class="peligro" id="ot-eliminar">Eliminar</button>` : ""}
+      ${solicitudHTML("ordenes_trabajo", o.id, `${num(o)} · ${o.titulo}`)}
     </div>
     ${!yo && !jefe && o.estado !== "Verificada" ? `<p class="muted small">No estás asignado a esta orden.</p>` : ""}
 
@@ -217,6 +219,7 @@ async function ficha(id) {
     $("#dlg-dev").close();
     rpc("ot_verificar", { p_orden: id, p_aprobar: false, p_obs: obs }, "Trabajo devuelto.");
   };
+  activarSolicitudes(v);
   $("#ot-eliminar", v) && ($("#ot-eliminar", v).onclick = async () => {
     if (!confirm(`¿Eliminar la orden ${num(o)} con sus fotos y videos? No se puede deshacer.`)) return;
     const arch = await sb.from("ot_archivos").select("ruta").eq("orden_id", id);

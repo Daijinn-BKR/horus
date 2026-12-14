@@ -3,6 +3,7 @@ import {
   sb, H, $, esc, aviso, msgError, vista, cargando, alSalirDeVista, fmtHora, nf, descargarCSV,
   esAdmin, abrirLector, cerrarLector,
 } from "./nucleo.js";
+import { solicitudHTML, activarSolicitudes } from "./solicitudes.js";
 
 export const rutas = [
   { patron: /^#\/inventario$/, modulo: "inventario", acceso: "staff", render: () => pantalla("productos") },
@@ -62,7 +63,7 @@ async function pantalla(pestana) {
       <div id="p-stock-wrap"><label for="p-stock">Stock inicial</label><input id="p-stock" type="number" step="any" min="0"></div>
       <p class="muted small" id="p-nota-stock">El stock solo cambia con entradas y salidas, para que quede historial.</p>
       <div class="pie">
-        <button type="button" class="peligro" id="p-eliminar" hidden>Eliminar</button>
+        <button type="button" class="peligro" id="p-eliminar" hidden>Eliminar</button><span id="p-sol"></span>
         <button type="button" id="p-baja" hidden>Dar de baja</button>
         <button type="button" data-cerrar>Cancelar</button><button type="submit" class="primary">Guardar</button>
       </div>
@@ -207,6 +208,8 @@ function abrirProducto(id, codigoNuevo = "") {
   $("#p-nota-stock").hidden = !p;
   $("#p-baja").hidden = !p || !p.activo;
   $("#p-eliminar").hidden = !p || !esAdmin();
+  $("#p-sol").innerHTML = p ? solicitudHTML("productos", p.id, `Producto ${p.codigo} · ${p.nombre}`) : "";
+  activarSolicitudes($("#p-sol"));
   $("#dlg-prod").showModal();
   (p || codigoNuevo ? $("#p-nombre") : $("#p-codigo")).focus();
 }

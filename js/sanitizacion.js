@@ -5,6 +5,7 @@ import {
   clientesEmpresa, filtroClienteFechas, pasaClienteFechas, nombreCSV, campoCliente, activarCampoCliente, clienteElegido, esAdmin, esJefe,
 } from "./nucleo.js";
 import { subirMedios, pintarMedios, borrarMedio } from "./medios.js";
+import { solicitudHTML, activarSolicitudes } from "./solicitudes.js";
 
 const ESTADOS = ["Cotizado", "Coordinado", "Finalizado"];
 const SIGUIENTE = { Cotizado: "Coordinado", Coordinado: "Finalizado" };
@@ -102,6 +103,7 @@ async function ficha(id) {
       ${sig === "Finalizado" && esJefe() ? `<input id="s-csi" inputmode="numeric" maxlength="5" placeholder="CSI (5 números)" aria-label="CSI" style="max-width:170px">` : ""}
       ${sig && esJefe() ? `<button type="button" class="primary" id="s-avanzar">Pasar a ${sig}</button>` : ""}
       ${esAdmin() ? `<button type="button" class="peligro" id="s-eliminar">Eliminar</button>` : ""}
+      ${solicitudHTML("sanitizaciones", s.id, `Sanitización · ${s.clientes?.nombre || ""}${s.lugar ? " · " + s.lugar : ""}`)}
     </div>
     ${sig && !esJefe() ? `<p class="muted small">Solo el supervisor o un administrador puede pasarla a ${sig.toLowerCase()}.</p>` : ""}
     <p class="muted small">Creada ${fecha(s.creado_en)} · Última modificación ${fecha(s.actualizado_en)}</p>`);
@@ -139,6 +141,7 @@ async function ficha(id) {
     if (sig === "Coordinado") location.hash = `#/sanitizacion/${id}/editar`;
     else ficha(id); // se queda en la ficha para subir las fotos de después
   });
+  activarSolicitudes(v);
   $("#s-eliminar", v) && ($("#s-eliminar", v).onclick = async () => {
     if (!confirm("¿Eliminar esta sanitización? No se puede deshacer.")) return;
     const { error: e } = await sb.from("sanitizaciones").delete().eq("id", id);

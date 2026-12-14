@@ -6,6 +6,7 @@ import {
 } from "./nucleo.js";
 import { fichaLimitadaHTML } from "./publico.js";
 import { subirMedios, pintarMedios, borrarMedio } from "./medios.js";
+import { solicitudHTML, activarSolicitudes } from "./solicitudes.js";
 
 const BUCKET = "equipos";
 
@@ -186,6 +187,7 @@ async function ficha(id, refresco = false) {
     <div class="fila-acciones">
       <a class="btn primary" href="#/equipos/${encodeURIComponent(e.id)}/editar">Editar</a>
       ${esAdmin() ? `<button type="button" class="peligro" id="btn-eliminar">Eliminar equipo</button>` : ""}
+      ${solicitudHTML("equipos", e.id, `Equipo ${e.id} · ${nombreCliente(e)}`)}
     </div>
     <p class="muted small">Creado ${fecha(e.creado_en)} · Última modificación ${fecha(e.actualizado_en)}</p>`);
 
@@ -194,6 +196,7 @@ async function ficha(id, refresco = false) {
     try { await navigator.clipboard.writeText(link); aviso("Enlace copiado."); }
     catch { prompt("Copia el enlace:", link); }
   };
+  activarSolicitudes(v);
   if (esAdmin()) $("#btn-eliminar", v).onclick = () => eliminarEquipo(e);
   qrImagen(link).then((src) => { if ($("#qr-img")) $("#qr-img").src = src; })
     .catch(() => aviso("No se pudo generar el código QR (¿sin internet?).", true));

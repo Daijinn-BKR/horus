@@ -5,6 +5,7 @@ import {
   sb, H, $, $$, esc, aviso, msgError, vista, cargando, fecha, hoy, opcionesServicio, esJefe, esAdmin,
   campoCliente, activarCampoCliente, clienteElegido, moduloActivo, normalizarRut, olvidarClientes,
 } from "./nucleo.js";
+import { solicitudHTML, activarSolicitudes, contarSolicitudes } from "./solicitudes.js";
 
 export const rutas = [
   { patron: /^#\/servicios\/calendario$/, modulo: "servicios", acceso: "staff", render: () => calendario() },
@@ -105,7 +106,7 @@ export async function contarAvisos() {
     try { n += (await planes()).filter((p) => p.activo && diasHasta(p.proxima) <= AVISO_DIAS).length; } catch { /* idem */ }
     try { n += (await siguientes()).filter((x) => diasHasta(x.proxima) <= AVISO_DIAS).length; } catch { /* idem */ }
   }
-  return n;
+  return n + await contarSolicitudes();
 }
 
 // Página de la campanita
@@ -113,6 +114,7 @@ async function avisos() {
   cargando();
   let urgentes = [], visitas = [], sig = [], facturas = null;
   try { facturas = await facturasPendientes(true); } catch { /* sin la tabla en la base todavía */ }
+  const nSol = await contarSolicitudes();
   try {
     urgentes = await sinRut(true);
     if (moduloActivo("servicios")) {
@@ -122,6 +124,8 @@ async function avisos() {
   } catch (e) { vista(`<p class="vacio">${esc(msgError(e))}</p>`); return; }
   const v = vista(`<h1>Avisos</h1>
     ${facturas !== null ? avisoFacturasHTML(facturas) : ""}
+    ${nSol ? `<div class="panel"><h2>Solicitudes de eliminación <span class="chip warn">${nSol}</span></h2>
+      <a class="btn primary" href="#/admin/solicitudes">Revisar solicitudes</a></div>` : ""}
     <div class="panel"><h2>Clientes sin RUT <span class="chip mal">Urgente</span></h2>
       <p class="muted small">Se crearon sin RUT. Escribe el RUT y guárdalo para que queden bien como clientes.</p>
       <div id="av-rut" class="lista">${urgentes.length ? urgentes.map((c) => `<div class="tarjeta"><div class="t-top">
@@ -197,8 +201,10 @@ async function calendario() {
   $("#cal-planes", v).innerHTML = datos.length ? datos.map((p) => fila(p, `${p.activo ? "" : `<span class="chip">Pausado</span>`}
       ${puede ? `<button class="chico" data-editar="${p.id}">Editar</button>
       <button class="chico" data-pausar="${p.id}">${p.activo ? "Pausar" : "Reanudar"}</button>` : ""}
-      ${esAdmin() ? `<button class="chico peligro" data-borrar="${p.id}">Eliminar</button>` : ""}`)).join("")
+      ${esAdmin() ? `<button class="chico peligro" data-borrar="${p.id}">Eliminar</button>` : ""}
+      ${solicitudHTML("planes_visita", p.id, `Plan de visita · ${p.cliente} · ${p.tipo}`)}`)).join("")
     : `<p class="vacio">Aún no hay planes.${puede ? " Usa “+ Nuevo plan”." : " Los crea el supervisor."}</p>`;
+  activarSolicitudes($("#cal-planes", v));
 
   // Mes: grilla con la cantidad de visitas por día y la lista de visitas del mes
   const pintarMes = () => {

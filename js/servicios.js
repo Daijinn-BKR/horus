@@ -8,6 +8,7 @@ import { subirMedios, pintarMedios, borrarMedio } from "./medios.js";
 import { olvidarAvisos, sumar, habil } from "./calendario.js";
 import { pendientes, guardarPendiente, quitarPendiente, pedirGuardadoPersistente } from "./cola.js";
 import { informeServicio } from "./informe.js";
+import { solicitudHTML, activarSolicitudes } from "./solicitudes.js";
 
 export const rutas = [
   { patron: /^#\/servicios$/, modulo: "servicios", render: () => (esCliente() ? listaCliente() : lista()) },
@@ -220,6 +221,7 @@ async function lista() {
             <button type="button" class="chico" data-pdf="${s.id}">Informe PDF</button>
             ${falta(s) ? `<a class="btn primary chico" href="#/servicios/${s.id}/siguiente">Iniciar ${ORDINAL[s.visita + 1] || "siguiente"} visita</a>` : ""}
             ${esAdmin() ? `<button class="peligro chico" data-del="${s.id}">Eliminar</button>` : ""}
+            ${solicitudHTML("servicios", s.id, `Servicio ${fecha(s.fecha)} · ${s.clientes?.nombre || ""}`)}
           </div>
         </div>
         ${tags(s)}
@@ -233,6 +235,7 @@ async function lista() {
           `<a href="${esc(fotos[r])}" target="_blank" rel="noopener"><img src="${esc(fotos[r])}" alt="${alt}" title="${alt}"
           loading="lazy" style="margin:8px 8px 0 0;max-width:160px;max-height:120px;border-radius:8px;object-fit:cover"></a>`).join("")}
       </div>`).join("") : `<p class="vacio">${ocultos ? "No hay servicios en curso ni terminados en el último mes." : "Sin servicios registrados."}</p>`;
+    activarSolicitudes($("#lista"));
     $$("#lista [data-pdf]").forEach((b) => (b.onclick = () => {
       const x = datos.find((y) => y.id === b.dataset.pdf);
       if (x) informeServicio(x.serie_id || x.id);

@@ -1,6 +1,7 @@
 // Horus · Lista de precios: solo lectura para todos. El admin carga una lista por mes desde Excel.
 import { sb, H, $, esc, aviso, msgError, vista, cargando, nf, esAdmin, descargarCSV, normal } from "./nucleo.js";
 import { leerArchivo, separarEncabezado, aNumero, mesDeNombre } from "./excel.js";
+import { solicitudHTML, activarSolicitudes } from "./solicitudes.js";
 
 export const rutas = [
   { patron: /^#\/precios$/, modulo: "precios", acceso: "staff", render: () => lista() },
@@ -34,7 +35,7 @@ async function lista() {
     </div>
     <div class="acciones"><span class="muted small" id="p-info" style="flex:1 1 240px"></span>
       <button class="chico" id="p-csv">Exportar resultado</button>
-      ${esAdmin() ? `<button class="chico peligro" id="p-borrar">Eliminar esta lista</button>` : ""}</div>
+      ${esAdmin() ? `<button class="chico peligro" id="p-borrar">Eliminar esta lista</button>` : ""}<span id="p-sol"></span></div>
     <div id="p-res"></div>` : `<p class="vacio">Todavía no hay listas de precios cargadas.${esAdmin() ? " Usa “Cargar lista del mes”." : ""}</p>`}
     ${esAdmin() ? dialogoCarga() : ""}`, true);
 
@@ -93,7 +94,8 @@ async function lista() {
   $("#p-txt").oninput = () => { clearTimeout(t); t = setTimeout(() => buscar(), 250); };
   $("#p-tipo").onchange = () => buscar();
   $("#p-orden").onchange = () => buscar();
-  $("#p-lista").onchange = () => { llenarTipos(); buscar(); };
+  const solLista = () => { const l = actual(); $("#p-sol").innerHTML = solicitudHTML("listas_precios", l.id, `Lista de precios ${nombreMes(l.periodo)}`); activarSolicitudes($("#p-sol")); };
+  $("#p-lista").onchange = () => { llenarTipos(); buscar(); solLista(); };
   $("#p-csv").onclick = async () => {
     // exporta todo lo que coincide (hasta 5.000 filas), no solo lo que está en pantalla
     const filas = [];
@@ -120,6 +122,7 @@ async function lista() {
   };
   llenarTipos();
   buscar();
+  solLista();
 }
 
 // ---------- Carga desde Excel (solo admin) ----------

@@ -4,6 +4,7 @@ import {
   sb, H, $, $$, esc, aviso, msgError, msgCarga, dato, vista, cargando, fecha, fmtHora, hoy, nf, descargarCSV,
   clientesEmpresa, filtroClienteFechas, pasaClienteFechas, nombreCSV, campoCliente, activarCampoCliente, clienteElegido, esAdmin,
 } from "./nucleo.js";
+import { solicitudHTML, activarSolicitudes } from "./solicitudes.js";
 
 // Solo jefe eléctrico y admin (lo revisa el router)
 export const rutas = [
@@ -121,6 +122,7 @@ async function ficha(id) {
       <a class="btn primary" href="#/pendientes/${p.id}/editar">Editar</a>
       ${mats.length ? `<button type="button" id="pp-csv">Exportar materiales</button>` : ""}
       ${esAdmin() ? `<button type="button" class="peligro" id="pp-eliminar">Eliminar</button>` : ""}
+      ${solicitudHTML("proyectos_pendientes", p.id, `Proyecto pendiente · ${p.nombre}`)}
     </div>
     <p class="muted small">Creado ${fecha(p.creado_en)} · Última modificación ${fecha(p.actualizado_en)}</p>`);
 
@@ -129,6 +131,7 @@ async function ficha(id) {
     [...mats.map((x) => [x.descripcion, Number(x.cantidad), x.unidad, Number(x.precio), Number(x.subtotal)]),
       ...(p.agregar_iva ? [["Neto", "", "", "", m.neto], ["IVA 19%", "", "", "", m.iva]] : []),
       ["Total", "", "", "", m.total]]));
+  activarSolicitudes(v);
   $("#pp-eliminar", v) && ($("#pp-eliminar", v).onclick = async () => {
     if (!confirm(`¿Eliminar el proyecto “${p.nombre}” y su lista de materiales? No se puede deshacer.`)) return;
     const { error: e } = await sb.from("proyectos_pendientes").delete().eq("id", id);

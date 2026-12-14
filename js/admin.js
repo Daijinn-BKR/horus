@@ -33,6 +33,8 @@ const SECCIONES = [
     '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>'],
   ["resumen", "Resumen del mes", "Eficiencia y trazabilidad de la empresa activa: totales, por persona y detalle de cada trabajo.",
     '<path d="M3 3v18h18"/><path d="M7 16v-4M12 16V8M17 16v-7"/>'],
+  ["solicitudes", "Solicitudes", "Pedidos de eliminación del personal: revisa el registro y bórralo, o recházalo.",
+    '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/>'],
   ["auditoria", "Historial de cambios", "Quién creó, editó o borró cada registro.",
     '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>'],
   ["ruts", "RUT Clientes", "Busca clientes por nombre, RUT o comuna. La lista se carga desde un CSV.",

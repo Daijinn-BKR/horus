@@ -3,6 +3,7 @@ import {
   sb, H, $, $$, esc, dato, aviso, msgError, vista, cargando, fecha, hoy, nf, descargarCSV,
   clientesEmpresa, filtroClienteFechas, pasaClienteFechas, nombreCSV, checksPersonal, fotosPersonal, campoCliente, activarCampoCliente, clienteElegido, esAdmin,
 } from "./nucleo.js";
+import { solicitudHTML, activarSolicitudes } from "./solicitudes.js";
 
 export const rutas = [
   { patron: /^#\/bobinado$/, modulo: "bobinado", acceso: "staff", render: () => lista() },
@@ -95,6 +96,7 @@ async function ficha(id) {
     <div class="fila-acciones">
       <a class="btn primary" href="#/bobinado/${b.id}/editar">Editar</a>
       ${esAdmin() ? `<button class="peligro" id="btn-borrar">Eliminar</button>` : ""}
+      ${solicitudHTML("bobinados", b.id, `Bobinado · ${motorTxt(b)} · ${b.clientes?.nombre || "Sin cliente"}`)}
     </div>
     <div class="panel"><h2>Datos de placa</h2><dl class="datos">
       ${PLACA.map((c) => fila(c.n, valor(c))).join("")}${fila("Fases", b.fases ? (b.fases === 1 ? "Monofásico" : "Trifásico") : "")}
@@ -102,6 +104,7 @@ async function ficha(id) {
     </dl></div>
     <div class="panel"><h2>Bobinado</h2><dl class="datos">${BOBINA.map((c) => fila(c.n, valor(c))).join("") || "<dd class='muted'>Sin datos</dd>"}</dl></div>
     ${b.observaciones ? `<div class="panel"><h2>Observaciones</h2><p style="margin:0;white-space:pre-wrap">${esc(b.observaciones)}</p></div>` : ""}`);
+  activarSolicitudes(v);
   const borrar = $("#btn-borrar", v);
   if (borrar) borrar.onclick = async () => {
     if (!confirm("¿Eliminar este bobinado? No se puede deshacer.")) return;
