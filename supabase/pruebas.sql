@@ -1011,6 +1011,40 @@ do $$ begin
     raise exception 'FALLA: el bucket servicios no acepta PDF';
   end if;
 end $$;
+-- Planos del cliente, sin visita
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000001b', true);  -- operario de Lafken
+set local role authenticated;
+do $$ declare ok boolean; begin
+  insert into cliente_planos (cliente_id, empresa_id, ruta)
+  values ('00000000-0000-0000-0000-0000000000c3', 'lafken', 'lafken/clientes/00000000-0000-0000-0000-0000000000c3/p.pdf');
+  if (select subido_por from cliente_planos where ruta like '%/p.pdf') <> '00000000-0000-0000-0000-00000000001b' then
+    raise exception 'FALLA: el plano del cliente no quedó a nombre de quien lo subió';
+  end if;
+  ok := false;
+  begin insert into cliente_planos (cliente_id, empresa_id, ruta)
+    values ('00000000-0000-0000-0000-0000000000c3', 'lafken', 'lafken/clientes/00000000-0000-0000-0000-0000000000d1/otro.pdf');
+  exception when others then ok := true; end;
+  if not ok then raise exception 'FALLA: se registró un plano fuera de la carpeta de su cliente'; end if;
+  ok := false;
+  begin insert into cliente_planos (cliente_id, empresa_id, ruta)
+    values ('00000000-0000-0000-0000-0000000000c1', 'lafken', 'lafken/clientes/00000000-0000-0000-0000-0000000000c1/x.pdf');
+  exception when others then ok := true; end;
+  if not ok then raise exception 'FALLA: Lafken registró un plano para un cliente de Omega'; end if;
+  if not ruta_registrada('lafken/clientes/00000000-0000-0000-0000-0000000000c3/p.pdf') then
+    raise exception 'FALLA: el archivo del plano del cliente no cuenta como registrado';
+  end if;
+  delete from cliente_planos;
+  if not exists (select 1 from cliente_planos) then raise exception 'FALLA: un operario borró un plano del cliente'; end if;
+  raise notice 'OK: el personal sube planos a su cliente, sin visita';
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);  -- operario de Omega
+set local role authenticated;
+do $$ begin
+  if exists (select 1 from cliente_planos) then raise exception 'FALLA: Omega ve planos de clientes de Lafken'; end if;
+  raise notice 'OK: otra empresa no ve los planos del cliente';
+end $$;
+reset role;
 
 rollback;
 \echo 'Todas las pruebas pasaron.'

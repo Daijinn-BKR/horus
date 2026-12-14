@@ -21,3 +21,13 @@ a la visita; la vista por cliente sale igual de (a)).
 - Sin señal: "Sin señal: los planos necesitan internet." (no se guardan en el celular).
 - La línea "N videos · N audios" de la tarjeta deja de contar los planos como audios.
 - No entran al Informe PDF del cliente.
+
+## Agregado: planos del cliente, sin visita
+**Pedido:** poder subir planos sin una visita asociada, pero siempre de un cliente.
+- Botón **Planos** junto a "Calendario" en Servicios: abre la misma barra lateral con un selector de cliente (parte con el
+  del filtro, si hay), **Planos del cliente (sin visita)** con **Subir plano**, y **Planos de sus visitas** agrupados por fecha.
+- Desde la tarjeta de una visita, la barra agrega la sección **Planos del cliente (sin visita)** (solo para ver; se suben desde el botón de arriba).
+- Base (decisión del constructor): tabla `cliente_planos` (cliente, empresa, ruta única, quién y cuándo), archivos en
+  `<empresa>/clientes/<cliente>/` del bucket `servicios`. Ve y sube el personal de la empresa (solo en la carpeta de ese
+  cliente y si el cliente es de esa empresa); borra el admin. `ruta_registrada` la incluye para que nadie borre el archivo
+  de un plano registrado.

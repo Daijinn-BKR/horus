@@ -695,7 +695,8 @@ begin
       or exists (select 1 from ot_archivos where ruta = p_ruta)
       or exists (select 1 from servicios where foto = p_ruta or foto_obs = p_ruta)
       or exists (select 1 from servicio_archivos where ruta = p_ruta)
-      or exists (select 1 from sanitizacion_fotos where ruta = p_ruta);
+      or exists (select 1 from sanitizacion_fotos where ruta = p_ruta)
+      or exists (select 1 from cliente_planos where ruta = p_ruta);
 end $$;
 -- Bucket privado; 50 MB por archivo. Ruta: <empresa>/<equipo>/<archivo>
 insert into storage.buckets (id, name, public, file_size_limit)
@@ -2105,6 +2106,28 @@ alter table servicio_archivos drop constraint if exists servicio_archivos_tipo_c
 alter table servicio_archivos add constraint servicio_archivos_tipo_check check (tipo in ('video','audio','plano'));
 update storage.buckets set allowed_mime_types = array_append(allowed_mime_types, 'application/pdf')
  where id = 'servicios' and not ('application/pdf' = any(allowed_mime_types));
+
+-- Planos del cliente sin visita (Lafken). Ruta: <empresa>/clientes/<cliente>/<archivo> en el bucket "servicios"
+create table if not exists cliente_planos (
+  id          uuid primary key default gen_random_uuid(),
+  cliente_id  uuid not null references clientes(id) on delete cascade,
+  empresa_id  text not null references empresas(id),
+  ruta        text not null unique,
+  subido_por  uuid default auth.uid() references perfiles(id) on delete set null,
+  creado_en   timestamptz not null default now()
+);
+create index if not exists cliente_planos_idx on cliente_planos (cliente_id, creado_en);
+drop trigger if exists fijar_autor on cliente_planos;
+create trigger fijar_autor before insert or update on cliente_planos for each row execute function fijar_autor('subido_por', '');
+call horus_auditar(array['cliente_planos']);
+call horus_preparar_rls(array['cliente_planos']);
+create policy "cp_ver"    on cliente_planos for select to authenticated using (es_staff(empresa_id));
+-- Solo en la carpeta de ese cliente, y si el cliente es de esa empresa
+create policy "cp_crear"  on cliente_planos for insert to authenticated
+  with check (es_staff(empresa_id) and exists (select 1 from clientes c where c.id = cliente_id and c.empresa_id = cliente_planos.empresa_id)
+              and split_part(ruta, '/', 1) = empresa_id and split_part(ruta, '/', 2) = 'clientes'
+              and split_part(ruta, '/', 3) = cliente_id::text);
+create policy "cp_borrar" on cliente_planos for delete to authenticated using (es_admin());
 
 -- =====================================================================
 --  Sanitización: fotos de las medidas del estanque, de antes (en coordinación) y de después (finalizada).
