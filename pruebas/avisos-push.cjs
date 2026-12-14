@@ -34,7 +34,7 @@ const SIMULADO = ({ sinPush, permiso, yaSuscrito }) => {
   const nueva = () => ({ endpoint: "https://push.ejemplo.cl/abc", toJSON() { return { endpoint: this.endpoint, keys: { p256dh: "P256", auth: "AUTH" } }; },
     async unsubscribe() { sub = null; window.__desuscrito = true; return true; } });
   if (yaSuscrito) sub = nueva();
-  PushManager.prototype.subscribe = async function (o) { window.__opciones = { userVisibleOnly: o.userVisibleOnly, clave: o.applicationServerKey }; sub = nueva(); return sub; };
+  PushManager.prototype.subscribe = async function (o) { window.__opciones = { userVisibleOnly: o.userVisibleOnly, clave: Array.from(o.applicationServerKey) }; sub = nueva(); return sub; };
   PushManager.prototype.getSubscription = async function () { return sub; };
   let perm = permiso || "default";
   Object.defineProperty(Notification, "permission", { get: () => perm, configurable: true });
@@ -72,7 +72,7 @@ async function abrir(browser, opciones = {}) {
     await btn.click();
     await btn.filter({ hasText: /^Desactivar avisos$/ }).waitFor({ timeout: 5000 });
     assert.deepStrictEqual(F.rpc, [{ f: "push_suscribir", body: { p_endpoint: "https://push.ejemplo.cl/abc", p_p256dh: "P256", p_auth: "AUTH" } }]);
-    assert.deepStrictEqual(await page.evaluate(() => window.__opciones), { userVisibleOnly: true, clave: VAPID_PUBLICA });
+    assert.deepStrictEqual(await page.evaluate(() => window.__opciones), { userVisibleOnly: true, clave: Array.from(Buffer.from(VAPID_PUBLICA, "base64url")) });
     await btn.click();
     await btn.filter({ hasText: /^Activar avisos$/ }).waitFor({ timeout: 5000 });
     assert.deepStrictEqual(F.rpc[1], { f: "push_desuscribir", body: { p_endpoint: "https://push.ejemplo.cl/abc" } });

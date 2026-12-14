@@ -8,6 +8,8 @@ export const VAPID_PUBLICA = "BOSq4QVc6uYSv3sR0SOUTOhBHhmcZk-ejfAJUXqkgiXbBJt2SB
 // Jefes y operarios de una empresa con Servicios (a quienes les llega el aviso)
 export const puedeRecibir = () => ["jefe", "operario"].includes(H.perfil?.rol)
   && !!H.empresas?.find((e) => e.id === H.perfil?.empresa_id)?.modulos?.includes("servicios");
+// En bytes: así la acepta también Safari (iPhone)
+const claveBytes = () => Uint8Array.from(atob(VAPID_PUBLICA.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const hayPush = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
 export const panelPushHTML = () => (puedeRecibir() ? `<div class="panel" id="push-panel"><h2>Avisos en este celular</h2>
@@ -47,7 +49,7 @@ export async function activarPanelPush(raiz = document) {
         aviso("Avisos desactivados en este celular.");
       } else {
         if ((await Notification.requestPermission()) !== "granted") return activarPanelPush(raiz);
-        const nueva = await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: VAPID_PUBLICA });
+        const nueva = await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: claveBytes() });
         const { error } = await registrar(nueva);
         if (error) { await nueva.unsubscribe(); throw error; }
         s = nueva;
