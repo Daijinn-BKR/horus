@@ -215,6 +215,7 @@ los eventos `nivel_alto` / `nivel_bajo` salen de las alarmas **Set Max / Set Min
 | `js/tema.js` | Tema claro/oscuro antes de pintar la página |
 | `supabase/schema.sql` | Tablas, permisos por rol, funciones, historial de cambios |
 | `supabase/functions/usuarios/` | Crear usuarios y cambiar claves desde la app |
+| `supabase/functions/avisos-push/` | Aviso diario al celular con las visitas atrasadas |
 | `supabase/pruebas.sql`, `pruebas_base.sql` | Pruebas de permisos (GitHub Actions las corre en cada cambio de `supabase/`) |
 | `pruebas/` | Pruebas en el navegador contra un Supabase falso, más las de permisos en Docker. Primera vez: `cd pruebas && npm install && npm run preparar`; después `./correr.sh`. Necesita Docker e internet (librerías desde CDN) |
 | `migracion/` | Copia los datos de las 3 bases antiguas |
@@ -256,6 +257,31 @@ cada minuto), o con **Enviar ahora**. Sin señal también se puede iniciar la si
   los clientes y el personal.
 - Sin señal no se pueden editar servicios ni crear clientes nuevos (solo elegir los que ya existen).
 - No borrar los datos del navegador mientras haya servicios por enviar.
+
+## Avisos en el celular (visitas atrasadas)
+Todos los días a las **9:00 de Chile**, si hay visitas atrasadas, a los jefes y operarios de las empresas con Servicios
+les llega un aviso al celular ("3 visitas atrasadas: CLIENTE A y CLIENTE B"); al tocarlo se abre **Avisos**. Cada
+persona lo activa una vez en su celular: campanita → **Avisos en este celular → Activar avisos**. En iPhone solo
+funciona con Horus instalado en la pantalla de inicio (iOS 16.4 o más nuevo). Cerrar sesión lo desactiva en ese celular.
+
+Puesta en marcha (una vez). Las claves están en `~/horus-avisos.env` del PC donde se generaron (no van al repositorio):
+1. Pegar `supabase/schema.sql` en el SQL Editor.
+2. Secrets de la función:
+   `npx supabase secrets set --env-file ~/horus-avisos.env --project-ref TU-PROYECTO` y
+   `npx supabase secrets set VAPID_SUBJECT=mailto:TU-CORREO --project-ref TU-PROYECTO`.
+3. Desplegar: `npx supabase functions deploy avisos-push --no-verify-jwt --project-ref TU-PROYECTO`
+4. SQL Editor (con `pg_net` y `pg_cron` activos), poniendo el valor de `AVISOS_CLAVE`. Corre a las 12:00 y 13:00 UTC y la
+   función solo envía en la que son las 9 en Chile (así sigue a las 9 con el cambio de horario):
+   ```sql
+   select cron.schedule('avisos-push', '0 12,13 * * *',
+     $$select net.http_post('https://TU-PROYECTO.supabase.co/functions/v1/avisos-push', '{}'::jsonb,
+       headers := '{"Content-Type": "application/json", "x-clave": "VALOR-DE-AVISOS_CLAVE"}'::jsonb, timeout_milliseconds := 20000)$$);
+   ```
+5. Probar sin esperar a las 9 (envía de verdad si hay atrasadas):
+   `curl -X POST https://TU-PROYECTO.supabase.co/functions/v1/avisos-push -H "x-clave: VALOR-DE-AVISOS_CLAVE" -d '{"forzar":true}'`.
+   Responde cuántos avisos envió por empresa.
+6. Guardar `VAPID_PRIVADA` y `AVISOS_CLAVE` en un lugar seguro y borrar `~/horus-avisos.env`. Si se pierde la privada,
+   hay que generar un par nuevo, cambiar `VAPID_PUBLICA` en `js/avisos-push.js` y cada persona debe activar de nuevo.
 
 ## Respaldo
 Cada noche (04:00 en verano, 03:00 en invierno) GitHub guarda una copia **cifrada** de la base de datos y la conserva 30 días:
