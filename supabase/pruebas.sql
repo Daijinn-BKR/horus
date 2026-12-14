@@ -994,5 +994,23 @@ do $$ begin
   raise notice 'OK: el celular cambia de dueño y se desuscribe';
 end $$;
 
+-- ---------- Planos de los servicios (tipo "plano" en servicio_archivos; PDF en el bucket) ----------
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000001b', true);  -- operario de Lafken
+set local role authenticated;
+do $$ declare v uuid; ok boolean := false; begin
+  select id into v from servicios where cliente_id = '00000000-0000-0000-0000-0000000000d4';
+  insert into servicio_archivos (servicio_id, ruta, tipo) values (v, 'lafken/' || v || '/plano1.pdf', 'plano');
+  begin insert into servicio_archivos (servicio_id, ruta, tipo) values (v, 'lafken/' || v || '/x.bin', 'otro');
+  exception when check_violation then ok := true; end;
+  if not ok then raise exception 'FALLA: se aceptó un tipo de archivo inventado'; end if;
+  raise notice 'OK: el operario sube un plano a su servicio';
+end $$;
+reset role;
+do $$ begin
+  if not (select 'application/pdf' = any(allowed_mime_types) from storage.buckets where id = 'servicios') then
+    raise exception 'FALLA: el bucket servicios no acepta PDF';
+  end if;
+end $$;
+
 rollback;
 \echo 'Todas las pruebas pasaron.'

@@ -2100,6 +2100,12 @@ update storage.buckets set file_size_limit = 52428800,
     'audio/webm','audio/ogg','audio/mp4','audio/x-m4a','audio/mpeg','audio/aac','audio/wav','audio/x-wav','audio/3gpp','audio/amr']
  where id = 'servicios';
 
+-- Planos de cada visita (Lafken): fotos o PDF, como un tipo más de archivo del servicio
+alter table servicio_archivos drop constraint if exists servicio_archivos_tipo_check;
+alter table servicio_archivos add constraint servicio_archivos_tipo_check check (tipo in ('video','audio','plano'));
+update storage.buckets set allowed_mime_types = array_append(allowed_mime_types, 'application/pdf')
+ where id = 'servicios' and not ('application/pdf' = any(allowed_mime_types));
+
 -- =====================================================================
 --  Sanitización: fotos de las medidas del estanque, de antes (en coordinación) y de después (finalizada).
 --  Ruta: <empresa>/san/<sanitización>/<archivo> en el bucket "servicios". Solo supervisor (jefe) y admin.
