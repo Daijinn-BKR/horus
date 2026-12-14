@@ -801,5 +801,70 @@ do $$ begin
 end $$;
 reset role;
 
+
+-- ---------- Solicitudes de eliminación ----------
+select set_config('request.jwt.claim.sub', '', true);  -- sin sesión: se respetan los ID de prueba
+insert into equipos (id, empresa_id, cliente_id, tipo_motor) values
+  ('eqsol1', 'omega', '00000000-0000-0000-0000-0000000000c1', 'Bomba a borrar'),
+  ('eqsol2', 'omega', '00000000-0000-0000-0000-0000000000c1', 'Otra bomba a borrar');
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000c', true);  -- operario de Omega
+set local role authenticated;
+do $$ declare ok boolean; s record; begin
+  -- quién pide y el estado los pone la base, aunque se manden otros
+  insert into solicitudes_borrado (tabla, registro_id, descripcion, motivo, pedido_por, estado, empresa_id)
+  values ('equipos', 'eqsol1', 'Equipo eqsol1', 'Quedó duplicado', '00000000-0000-0000-0000-00000000000a', 'aprobada', 'lafken');
+  select * into s from solicitudes_borrado where registro_id = 'eqsol1';
+  if s.estado <> 'pendiente' or s.empresa_id <> 'omega' or s.pedido_por <> '00000000-0000-0000-0000-00000000000c' then
+    raise exception 'FALLA: la solicitud no quedó pendiente, de Omega y a nombre de quien pide (%)', row_to_json(s);
+  end if;
+  ok := false;
+  begin insert into solicitudes_borrado (tabla, registro_id, descripcion, motivo) values ('equipos', 'eqsol1', 'x', 'otra vez');
+  exception when unique_violation then ok := true; end;
+  if not ok then raise exception 'FALLA: se pidió dos veces el mismo registro'; end if;
+  ok := false;
+  begin insert into solicitudes_borrado (tabla, registro_id, descripcion, motivo) values ('equipos', 'no-existe', 'x', 'm');
+  exception when others then ok := true; end;
+  if not ok then raise exception 'FALLA: se pidió borrar un registro que no existe'; end if;
+  ok := false;
+  begin insert into solicitudes_borrado (tabla, registro_id, descripcion, motivo) values ('perfiles', '00000000-0000-0000-0000-00000000000a', 'x', 'm');
+  exception when others then ok := true; end;
+  if not ok then raise exception 'FALLA: se pidió borrar de una tabla que no está en la lista'; end if;
+  ok := false;
+  begin insert into solicitudes_borrado (tabla, registro_id, descripcion, motivo) values ('equipos', 'eqsol2', 'x', '  ');
+  exception when check_violation then ok := true; end;
+  if not ok then raise exception 'FALLA: se pidió sin motivo'; end if;
+  update solicitudes_borrado set estado = 'rechazada' where registro_id = 'eqsol1';
+  if (select estado from solicitudes_borrado where registro_id = 'eqsol1') <> 'pendiente' then
+    raise exception 'FALLA: un operario rechazó una solicitud';
+  end if;
+  raise notice 'OK: el operario pide y la base fija quién, empresa y estado';
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000001b', true);  -- operario de Lafken
+set local role authenticated;
+do $$ declare ok boolean := false; begin
+  if exists (select 1 from solicitudes_borrado) then raise exception 'FALLA: Lafken ve solicitudes de Omega'; end if;
+  begin insert into solicitudes_borrado (tabla, registro_id, descripcion, motivo) values ('equipos', 'eqsol2', 'x', 'm');
+  exception when others then ok := true; end;
+  if not ok then raise exception 'FALLA: Lafken pidió borrar un equipo de Omega'; end if;
+  raise notice 'OK: otra empresa no pide ni ve';
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);  -- admin
+set local role authenticated;
+do $$ declare s record; begin
+  update solicitudes_borrado set estado = 'rechazada', nota = 'Todavía se usa', resuelto_en = now() where registro_id = 'eqsol1';
+  if (select estado from solicitudes_borrado where registro_id = 'eqsol1') <> 'rechazada' then raise exception 'FALLA: el admin no pudo rechazar'; end if;
+  insert into solicitudes_borrado (tabla, registro_id, descripcion, motivo) values ('equipos', 'eqsol1', 'x', 'De nuevo');
+  insert into solicitudes_borrado (tabla, registro_id, descripcion, motivo) values ('equipos', 'eqsol2', 'x', 'Sobra');
+  delete from equipos where id = 'eqsol2';
+  select * into s from solicitudes_borrado where registro_id = 'eqsol2';
+  if s.estado <> 'aprobada' or s.resuelto_por <> '00000000-0000-0000-0000-00000000000a' or s.resuelto_en is null then
+    raise exception 'FALLA: al borrar el registro la solicitud no quedó aprobada (%)', row_to_json(s);
+  end if;
+  raise notice 'OK: el admin rechaza, se vuelve a pedir y borrar aprueba';
+end $$;
+reset role;
+
 rollback;
 \echo 'Todas las pruebas pasaron.'

@@ -2236,4 +2236,72 @@ create policy "ec_crear"  on equipo_comentarios for insert to authenticated
   with check (autor = auth.uid() and exists (select 1 from equipos e where e.id = equipo_id and es_jefe(e.empresa_id)));
 create policy "ec_borrar" on equipo_comentarios for delete to authenticated using (es_admin() or autor = auth.uid());
 
+-- ---------- SOLICITUDES DE ELIMINACIÓN: el personal pide borrar y el admin decide ----------
+-- Aprobar = el admin borra el registro con el Eliminar de siempre; al borrarse, su solicitud queda aprobada.
+create table if not exists solicitudes_borrado (
+  id             uuid primary key default gen_random_uuid(),
+  tabla          text not null check (tabla in ('servicios','sanitizaciones','planes_visita','ordenes_trabajo','equipos',
+                                                'bobinados','proyectos_pendientes','listas_precios','productos')),
+  registro_id    text not null,
+  empresa_id     text references empresas(id),
+  descripcion    text not null default '' check (length(descripcion) <= 300),
+  motivo         text not null check (length(trim(motivo)) between 1 and 500),
+  estado         text not null default 'pendiente' check (estado in ('pendiente','aprobada','rechazada')),
+  nota           text check (length(nota) <= 500),
+  pedido_por     uuid references perfiles(id) on delete set null,
+  pedido_nombre  text,               -- el personal no puede leer la tabla perfiles
+  creado_en      timestamptz not null default now(),
+  resuelto_por   uuid references perfiles(id) on delete set null,
+  resuelto_en    timestamptz
+);
+create unique index if not exists sol_pendiente_idx on solicitudes_borrado (tabla, registro_id) where estado = 'pendiente';
+create index if not exists sol_estado_idx on solicitudes_borrado (estado, creado_en desc);
+
+-- Al pedir: la empresa sale del propio registro (si no existe, error) y quién/cuándo/estado los pone la base
+create or replace function sol_al_pedir() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_empresa text;
+begin
+  if new.tabla not in ('servicios','sanitizaciones','planes_visita','ordenes_trabajo','equipos',
+                       'bobinados','proyectos_pendientes','listas_precios','productos') then
+    raise exception 'No se puede pedir borrar de %', new.tabla;
+  end if;
+  execute format('select empresa_id from %I where id::text = $1', new.tabla) into v_empresa using new.registro_id;
+  if v_empresa is null then raise exception 'El registro ya no existe.'; end if;
+  new.empresa_id := v_empresa;
+  new.estado := 'pendiente';
+  new.nota := null; new.resuelto_por := null; new.resuelto_en := null;
+  new.creado_en := now();
+  if auth.uid() is not null then
+    new.pedido_por := auth.uid();
+    new.pedido_nombre := ot_nombre_usuario();
+  end if;
+  return new;
+end $$;
+drop trigger if exists sol_al_pedir on solicitudes_borrado;
+create trigger sol_al_pedir before insert on solicitudes_borrado for each row execute function sol_al_pedir();
+
+-- Al borrar un registro de esas tablas, su solicitud pendiente queda aprobada
+create or replace function sol_al_borrar() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  update solicitudes_borrado set estado = 'aprobada', resuelto_por = auth.uid(), resuelto_en = now()
+   where tabla = tg_table_name and registro_id = old.id::text and estado = 'pendiente';
+  return old;
+end $$;
+do $$ declare t text; begin
+  foreach t in array array['servicios','sanitizaciones','planes_visita','ordenes_trabajo','equipos',
+                           'bobinados','proyectos_pendientes','listas_precios','productos'] loop
+    execute format('drop trigger if exists sol_al_borrar on %I', t);
+    execute format('create trigger sol_al_borrar after delete on %I for each row execute function sol_al_borrar()', t);
+  end loop;
+end $$;
+
+call horus_auditar(array['solicitudes_borrado']);
+call horus_preparar_rls(array['solicitudes_borrado']);
+create policy "sol_ver"    on solicitudes_borrado for select to authenticated using (es_staff(empresa_id));
+create policy "sol_pedir"  on solicitudes_borrado for insert to authenticated
+  with check (es_staff(empresa_id) and pedido_por = auth.uid());
+create policy "sol_decidir" on solicitudes_borrado for update to authenticated using (es_admin()) with check (es_admin());
+
 notify pgrst, 'reload schema';
