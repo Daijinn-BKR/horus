@@ -1953,7 +1953,8 @@ create or replace function rut_formato(p text) returns text language sql immutab
   select regexp_replace(left(rut_digitos(p), -1), '(\d)(?=(\d{3})+$)', '\1.', 'g') || '-' || right(rut_digitos(p), 1);
 $$;
 
--- Crea el cliente (o devuelve el que ya existe con ese RUT o ese nombre). p_rut vacío = sin RUT (urgente).
+-- Crea el cliente (o devuelve el que ya existe con ese nombre). p_rut vacío = sin RUT (urgente).
+-- Varios clientes pueden tener el mismo RUT (ej. Jumbo y Santa Isabel facturan con el de Cencosud).
 create or replace function crear_cliente(p_empresa text, p_nombre text, p_rut text) returns uuid
 language plpgsql security definer set search_path = public as $$
 declare v uuid; n text := trim(coalesce(p_nombre, '')); r text := nullif(trim(coalesce(p_rut, '')), '');
@@ -1963,8 +1964,6 @@ begin
   if r is not null then
     if not rut_valido(r) then raise exception 'El RUT % no es válido', r; end if;
     r := rut_formato(r);
-    select id into v from clientes where empresa_id = p_empresa and rut_digitos(rut) = rut_digitos(r) limit 1;
-    if v is not null then return v; end if;
   end if;
   select id into v from clientes where empresa_id = p_empresa and lower(nombre) = lower(n) limit 1;
   if v is not null then

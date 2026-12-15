@@ -412,6 +412,11 @@ do $$ declare a uuid; b uuid; ok boolean := false; begin
   if (select sin_rut from clientes where id = b) or exists (select 1 from clientes_sin_rut('lafken')) then
     raise exception 'FALLA: completar el RUT no lo sacó de urgentes';
   end if;
+  -- Varios clientes con el mismo RUT (ej. Jumbo y Santa Isabel facturan con el RUT de Cencosud)
+  b := crear_cliente('lafken', 'Otro local del mismo dueño', '11.111.111-1');
+  if b = a then raise exception 'FALLA: un cliente con otro nombre y el mismo RUT devolvió el cliente existente'; end if;
+  if (select rut from clientes where id = b) <> '11.111.111-1' then raise exception 'FALLA: el segundo cliente no quedó con el RUT'; end if;
+  if crear_cliente('lafken', 'otro local del mismo dueño', '11.111.111-1') <> b then raise exception 'FALLA: creó repetido el mismo nombre'; end if;
   ok := false;
   begin perform crear_cliente('omega', 'Otro', null); exception when insufficient_privilege then ok := true; end;
   if not ok then raise exception 'FALLA: creó un cliente en otra empresa'; end if;
