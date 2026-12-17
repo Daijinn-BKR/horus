@@ -285,8 +285,9 @@ Puesta en marcha (una vez). Las claves están en `~/horus-avisos.env` del PC don
 
 ## Respaldo
 Cada noche (04:00 en verano, 03:00 en invierno) GitHub guarda una copia **cifrada** de la base de datos y la conserva 30 días:
-**Actions → Respaldo de la base de datos → (un día) → Artifacts**. Incluye todas las tablas de Horus y las cuentas de usuario.
-**No incluye las fotos, videos y audios** (quedan solo en Supabase Storage).
+**Actions → Respaldo de la base de datos → (un día) → Artifacts**. Incluye todas las tablas de Horus, las cuentas de usuario
+y **todos los archivos de Storage** (fotos, videos, audios, planos y avatares). Si un archivo falta o llega incompleto, el
+respaldo falla.
 El repositorio es público: cualquiera con cuenta de GitHub puede descargar el archivo, pero sin la clave no se puede abrir.
 Si un respaldo falla, GitHub te avisa por correo.
 
@@ -299,12 +300,16 @@ Si un respaldo falla, GitHub te avisa por correo.
    - `SUPABASE_DB_URL`: la URI del paso 1.
    - `RESPALDO_CLAVE`: una frase larga inventada (mínimo 16 caracteres). **Guárdala fuera de GitHub** (papel, gestor de
      contraseñas): sin ella los respaldos no se pueden abrir y nadie la puede recuperar.
+   - `SUPABASE_SECRET_KEY`: en Supabase, **Project Settings → API Keys → Secret keys** (empieza con `sb_secret_`; si no hay,
+     **Add new secret key**). Permite leer todos los archivos: nunca la pongas en la app ni la compartas.
+   - `SUPABASE_URL` ya existe (lo usa la publicación de la app).
 3. **Actions → Respaldo de la base de datos → Run workflow** para probarlo ahora.
 
 **Abrir un respaldo**: descarga el zip desde Artifacts, descomprímelo y (pide la clave):
 ```bash
-gpg -d horus-AAAA-MM-DD.tar.gpg | tar x      # deja horus.dump y usuarios.dump
+gpg -d horus-AAAA-MM-DD.tar.gpg | tar x      # deja horus.dump, usuarios.dump, archivos.tsv y la carpeta archivos/
 ```
+Las fotos y videos quedan en `archivos/<bucket>/…` y se pueden abrir directo (ej. `archivos/equipos/omega/E-12/…jpg`).
 **Recuperar algo borrado** (ej. un equipo): pasa la copia a texto y busca ahí la fila; se vuelve a insertar con el SQL Editor.
 ```bash
 docker run --rm -v "$PWD:/r" -w /r postgres:17 pg_restore --data-only -t equipos -f equipos.sql horus.dump
@@ -315,8 +320,14 @@ export DB_URL='postgresql://…'   # la del proyecto NUEVO
 docker run --rm -e DB_URL -v "$PWD:/r" -w /r postgres:17 sh -c \
   'pg_restore --no-owner -d "$DB_URL" usuarios.dump; pg_restore --no-owner -d "$DB_URL" horus.dump'
 ```
-El aviso `schema "public" already exists` es normal. Después pega `schema.sql` en el SQL Editor y actualiza en GitHub los
-secretos `SUPABASE_URL` y `SUPABASE_KEY` (y `nube.json` de la impresora del taller) con los datos del proyecto nuevo.
+El aviso `schema "public" already exists` es normal. Después pega `schema.sql` en el SQL Editor (crea los buckets) y devuelve
+los archivos (reemplaza los que ya estén). Usa la URL y la clave secreta del proyecto NUEVO, desde la carpeta del respaldo:
+```bash
+SUPABASE_URL='https://xxxx.supabase.co' SUPABASE_SECRET_KEY='sb_secret_…' python3 <repo>/supabase/archivos.py subir .
+```
+Para devolver solo algunos archivos, deja en `archivos.tsv` solo sus filas antes de correrlo.
+Por último actualiza en GitHub los secretos `SUPABASE_URL`, `SUPABASE_KEY` y `SUPABASE_SECRET_KEY` (y `nube.json` de la
+impresora del taller) con los datos del proyecto nuevo.
 
 ## Límites del plan gratis de Supabase
 500 MB de base de datos y 1 GB de archivos para **todo** el sistema (antes eran 3 proyectos con su propio límite). Las fotos se reducen a ~300 KB; los videos y las lecturas de sala de bombas son lo que más ocupa. Si el proyecto no se usa en 7 días, Supabase lo pausa.
