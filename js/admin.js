@@ -824,24 +824,38 @@ async function auditoria() {
       <div><label for="a-desde">Desde</label><input type="date" id="a-desde"></div>
     </div>
     <div id="a-lista" class="lista"></div>`);
-  const cargar = async () => {
-    let q = sb.from("auditoria").select("*").order("fecha", { ascending: false }).limit(300);
+  const tarjeta = (a) => `
+      <div class="tarjeta">
+        <div class="t-top"><div><span class="chip ${ACCIONES[a.accion][1]}">${ACCIONES[a.accion][0]}</span> <strong>${TABLAS[a.tabla] || esc(a.tabla)}</strong></div>
+          <span class="muted small">${fmtHora(a.fecha)}</span></div>
+        <div class="muted small">por ${esc(a.usuario_email || "Sistema")}</div>
+        <div style="margin-top:4px">${titulo(a)}</div>${detalle(a)}
+      </div>`;
+  // De a POR_PAGINA, los más nuevos primero; "Mostrar más" al final trae los siguientes
+  const POR_PAGINA = 30;
+  let cargados = 0, pedido = 0;
+  const cargar = async (mas = false) => {
+    if (!mas) cargados = 0;
+    const n = ++pedido; // si cambian los filtros mientras carga, gana el último pedido
+    let q = sb.from("auditoria").select("*").order("fecha", { ascending: false }).range(cargados, cargados + POR_PAGINA - 1);
     if ($("#a-usu").value) q = q.eq("usuario_id", $("#a-usu").value);
     if ($("#a-tabla").value) q = q.eq("tabla", $("#a-tabla").value);
     if ($("#a-acc").value) q = q.eq("accion", $("#a-acc").value);
     if ($("#a-desde").value) q = q.gte("fecha", $("#a-desde").value);
     const { data, error } = await q;
     const box = $("#a-lista");
-    if (!box) return;
-    if (error) return (box.innerHTML = `<p class="vacio">${esc(msgError(error))}</p>`);
-    box.innerHTML = data.length ? data.map((a) => `
-      <div class="tarjeta">
-        <div class="t-top"><div><span class="chip ${ACCIONES[a.accion][1]}">${ACCIONES[a.accion][0]}</span> <strong>${TABLAS[a.tabla] || esc(a.tabla)}</strong></div>
-          <span class="muted small">${fmtHora(a.fecha)}</span></div>
-        <div class="muted small">por ${esc(a.usuario_email || "Sistema")}</div>
-        <div style="margin-top:4px">${titulo(a)}</div>${detalle(a)}
-      </div>`).join("") : `<p class="vacio">Sin cambios registrados.</p>`;
+    if (!box || n !== pedido) return;
+    $("#a-mas")?.remove();
+    if (error) return mas ? aviso(msgError(error), true) : (box.innerHTML = `<p class="vacio">${esc(msgError(error))}</p>`);
+    const html = data.map(tarjeta).join("");
+    if (mas) box.insertAdjacentHTML("beforeend", html);
+    else box.innerHTML = html || `<p class="vacio">Sin cambios registrados.</p>`;
+    cargados += data.length;
+    if (data.length === POR_PAGINA) {
+      box.insertAdjacentHTML("afterend", `<div class="acciones" id="a-mas" style="justify-content:center;margin-top:10px"><button type="button">Mostrar más</button></div>`);
+      $("#a-mas button").onclick = (ev) => { ev.target.disabled = true; cargar(true); };
+    }
   };
-  ["#a-usu", "#a-tabla", "#a-acc", "#a-desde"].forEach((s) => ($(s).onchange = cargar));
+  ["#a-usu", "#a-tabla", "#a-acc", "#a-desde"].forEach((s) => ($(s).onchange = () => cargar()));
   cargar();
 }
