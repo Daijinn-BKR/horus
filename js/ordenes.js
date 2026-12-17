@@ -4,6 +4,7 @@ import {
   sb, H, OPC, $, $$, esc, aviso, msgError, msgCarga, dato, vista, cargando, fecha, fmtHora, hoy, descargarCSV,
   clientesEmpresa, filtroClienteFechas, pasaClienteFechas, nombreCSV, checksPersonal, fotosPersonal, campoCliente, activarCampoCliente, clienteElegido, esAdmin, esJefe, alSalirDeVista,
 } from "./nucleo.js";
+import { conIcono } from "./iconos.js";
 import { subirMedios, pintarMedios, borrarMedio } from "./medios.js";
 import { solicitudHTML, activarSolicitudes } from "./solicitudes.js";
 
@@ -77,9 +78,9 @@ async function lista() {
     $("#o-lista").innerHTML = l.length ? l.map((o) => `
       <a class="tarjeta" href="#/ordenes/${o.id}">
         <div class="t-top"><strong>${esc(num(o))} · ${esc(o.titulo)}</strong><span>${chipPrioridad(o.prioridad)} ${chipOT(o.estado)}</span></div>
-        <div class="muted">${esc(o.tipo)}${o.clientes?.nombre ? " · " + esc(o.clientes.nombre) : ""}${o.ubicacion ? " · " + esc(o.ubicacion) : ""}</div>
-        <div class="muted small">${nombres(o).length ? "A cargo: " + esc(nombres(o).join(", ")) : "Sin personal asignado"}
-          ${o.fecha_programada ? ` · Programada ${fecha(o.fecha_programada)}` : ""}
+        <div class="muted">${esc(o.tipo)}${o.clientes?.nombre ? " · " + conIcono("cliente", esc(o.clientes.nombre)) : ""}${o.ubicacion ? " · " + conIcono("ubicacion", esc(o.ubicacion)) : ""}</div>
+        <div class="muted small">${conIcono("personas", nombres(o).length ? "A cargo: " + esc(nombres(o).join(", ")) : "Sin personal asignado")}
+          ${o.fecha_programada ? ` · ${conIcono("calendario", `Programada ${fecha(o.fecha_programada)}`)}` : ""}
           ${atrasada(o) ? ` <span class="chip mal">Atrasada</span>` : ""}
           ${o.devoluciones && o.estado === "En curso" ? ` <span class="chip warn">Devuelta</span>` : ""}</div>
       </a>`).join("")

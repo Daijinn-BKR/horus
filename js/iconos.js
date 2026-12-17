@@ -54,6 +54,8 @@ const D = {
   comentario: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h5"/>',
   telefono: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>',
   recargar: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  rayo: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+  motor: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
   caja: '<path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/>',
 };
 export const ico = (n) => svg(D[n]);
@@ -98,5 +100,5 @@ export function iconosAutomaticos() {
     .observe(document.body, { childList: true, subtree: true });
   pasar();
 }
-// Dato de una tarjeta con su ícono chico: dato("calendario", "14 dic 2026")
-export const dato = (n, html) => `<span class="dato">${ico(n)}<span>${html}</span></span>`;
+// Dato de una tarjeta con su ícono chico: conIcono("calendario", "14 dic 2026")
+export const conIcono = (n, html) => `<span class="dato">${ico(n)}<span>${html}</span></span>`;

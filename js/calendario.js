@@ -5,6 +5,7 @@ import {
   sb, H, $, $$, esc, aviso, msgError, vista, cargando, fecha, hoy, opcionesServicio, esJefe, esAdmin,
   campoCliente, activarCampoCliente, clienteElegido, moduloActivo, normalizarRut, olvidarClientes,
 } from "./nucleo.js";
+import { conIcono } from "./iconos.js";
 import { panelPushHTML, activarPanelPush } from "./avisos-push.js";
 import { solicitudHTML, activarSolicitudes, contarSolicitudes } from "./solicitudes.js";
 
@@ -53,7 +54,7 @@ async function siguientes(forzar = false) {
 }
 const tiposTxt = (x) => x.tipos.map((t) => (t === "Otros" && x.otros_detalle ? "Otros: " + x.otros_detalle : t)).join(", ");
 const filaSiguiente = (x) => `<div class="tarjeta"><div class="t-top">
-    <div><strong>${esc(x.cliente)}</strong> · ${esc(tiposTxt(x))}<div class="muted small">visita ${x.visita} de ${x.visitas} · fecha: <b>${fecha(x.proxima)}</b></div></div>
+    <div><strong>${conIcono("cliente", esc(x.cliente))}</strong> · ${esc(tiposTxt(x))}<div class="muted small">${conIcono("calendario", `visita ${x.visita} de ${x.visitas} · fecha: <b>${fecha(x.proxima)}</b>`)}</div></div>
     <div class="acciones" style="margin:0">${cuando(x)}<a class="btn chico primary" href="#/servicios/${x.servicio_id}/siguiente">Iniciar visita</a></div></div></div>`;
 // Clientes creados sin RUT (urgentes): aparecen en la campanita hasta que alguien completa su RUT
 async function sinRut(forzar = false) {
@@ -131,13 +132,13 @@ async function avisos() {
     <div class="panel"><h2>Clientes sin RUT <span class="chip mal">Urgente</span></h2>
       <p class="muted small">Se crearon sin RUT. Escribe el RUT y guárdalo para que queden bien como clientes.</p>
       <div id="av-rut" class="lista">${urgentes.length ? urgentes.map((c) => `<div class="tarjeta"><div class="t-top">
-        <div><strong>${esc(c.nombre)}</strong><div class="muted small">Creado el ${fecha(c.creado_en)}</div></div>
+        <div><strong>${conIcono("cliente", esc(c.nombre))}</strong><div class="muted small">${conIcono("calendario", `Creado el ${fecha(c.creado_en)}`)}</div></div>
         <div class="acciones" style="margin:0"><input aria-label="RUT de ${esc(c.nombre)}" placeholder="12.345.678-9" data-rut="${c.id}" style="width:150px">
           <button class="chico primary" data-guardar="${c.id}">Guardar RUT</button></div></div></div>`).join("")
         : `<p class="muted">No hay clientes sin RUT.</p>`}</div></div>
     ${moduloActivo("servicios") ? `<div class="panel"><h2>Visitas atrasadas o de los próximos ${AVISO_DIAS} días</h2>
       <div class="lista">${visitas.length || sig.length ? sig.map(filaSiguiente).join("") + visitas.map((p) => `<div class="tarjeta"><div class="t-top">
-        <div><strong>${esc(p.cliente)}</strong> · ${esc(p.tipo)}<div class="muted small">próxima: <b>${fecha(p.proxima)}</b></div></div>
+        <div><strong>${conIcono("cliente", esc(p.cliente))}</strong> · ${esc(p.tipo)}<div class="muted small">${conIcono("calendario", `próxima: <b>${fecha(p.proxima)}</b>`)}</div></div>
         <div class="acciones" style="margin:0">${cuando(p)}</div></div></div>`).join("") : `<p class="muted">No hay visitas próximas.</p>`}</div>
       <a class="btn" href="#/servicios/calendario">Ver calendario</a></div>` : ""}`);
   activarPanelPush(v);
@@ -192,7 +193,7 @@ async function calendario() {
     </form></dialog>`);
 
   const fila = (p, extra = "") => `<div class="tarjeta"><div class="t-top">
-      <div><strong>${esc(p.cliente)}</strong> · ${esc(p.tipo)}<div class="muted small">${cadaTxt(p)} · última: ${p.ultima ? fecha(p.ultima) : "—"}
+      <div><strong>${conIcono("cliente", esc(p.cliente))}</strong> · ${esc(p.tipo)}<div class="muted small">${conIcono("reloj", cadaTxt(p))} · última: ${p.ultima ? fecha(p.ultima) : "—"}
         · próxima: <b>${fecha(p.proxima)}</b>${p.notas ? " · " + esc(p.notas) : ""}</div></div>
       <div class="acciones" style="margin:0">${cuando(p)}${extra}</div></div></div>`;
 
@@ -235,7 +236,7 @@ async function calendario() {
         return `<div class="cal-dia${iso === hoy() ? " hoy" : ""}${n ? " con" : ""}">${i + 1}${n ? `<span>${n}</span>` : ""}</div>`;
       }).join("");
     $("#cal-lista-mes").innerHTML = visitas.length ? visitas.map((x) => `<div class="tarjeta">
-        <strong>${fecha(x.dia)}</strong> · ${esc(x.cliente)} · ${esc(x.tipo)}${x.estimada ? ` <span class="muted small">(estimada)</span>` : ""}</div>`).join("")
+        <strong>${conIcono("calendario", fecha(x.dia))}</strong> · ${conIcono("cliente", esc(x.cliente))} · ${esc(x.tipo)}${x.estimada ? ` <span class="muted small">(estimada)</span>` : ""}</div>`).join("")
       : `<p class="muted">Sin visitas este mes.</p>`;
   };
   const mover = (k) => {

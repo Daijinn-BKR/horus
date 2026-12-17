@@ -4,6 +4,7 @@ import {
   sb, H, $, $$, esc, aviso, msgError, msgCarga, dato, vista, cargando, fecha, hoy, descargarCSV,
   clientesEmpresa, filtroClienteFechas, pasaClienteFechas, nombreCSV, campoCliente, activarCampoCliente, clienteElegido, esAdmin, esJefe,
 } from "./nucleo.js";
+import { conIcono } from "./iconos.js";
 import { subirMedios, pintarMedios, borrarMedio } from "./medios.js";
 import { solicitudHTML, activarSolicitudes } from "./solicitudes.js";
 
@@ -53,10 +54,10 @@ async function lista(estado) {
     $("#s-conteo").textContent = `${l.length} sanitizaci${l.length === 1 ? "ón" : "ones"}`;
     $("#s-lista").innerHTML = l.length ? l.map((s) => `
       <a class="tarjeta" href="#/sanitizacion/${s.id}">
-        <div class="t-top"><strong>${esc(s.clientes?.nombre)}</strong><span>${chip(s.estado)}</span></div>
-        <div class="muted">${esc(s.lugar)} · ${s.estanques} estanque${s.estanques === 1 ? "" : "s"}</div>
-        ${s.estado === "Cotizado" ? "" : `<div class="muted small">${s.fecha_programada ? fecha(s.fecha_programada) : "Sin fecha"}
-          · ${esc(s.personal || "Sin personal")}${s.estado === "Coordinado" ? ` · <b>quedan ${s.estanques_pendientes ?? s.estanques}</b>` : ""}${s.csi ? " · CSI " + esc(s.csi) : ""}</div>`}
+        <div class="t-top"><strong>${conIcono("cliente", esc(s.clientes?.nombre))}</strong><span>${chip(s.estado)}</span></div>
+        <div class="muted">${conIcono("ubicacion", esc(s.lugar))} · ${s.estanques} estanque${s.estanques === 1 ? "" : "s"}</div>
+        ${s.estado === "Cotizado" ? "" : `<div class="muted small">${conIcono("calendario", s.fecha_programada ? fecha(s.fecha_programada) : "Sin fecha")}
+          · ${conIcono("personas", esc(s.personal || "Sin personal"))}${s.estado === "Coordinado" ? ` · <b>quedan ${s.estanques_pendientes ?? s.estanques}</b>` : ""}${s.csi ? " · CSI " + esc(s.csi) : ""}</div>`}
       </a>`).join("") : `<p class="vacio">${data.length ? "Sin resultados." : `No hay sanitizaciones en ${estado.toLowerCase()}.`}</p>`;
   };
   $("#s-buscar").oninput = pintar;

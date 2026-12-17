@@ -4,6 +4,7 @@ import {
   chipEstado, unicos, linkEquipo, qrImagen, dato, descargarCSV, filtroClienteFechas, pasaClienteFechas, nombreCSV, clientesEmpresa, checksPersonal, fotosPersonal, campoCliente, activarCampoCliente, clienteElegido, esAdmin, esJefe, esCliente,
   abrirLector, cerrarLector,
 } from "./nucleo.js";
+import { conIcono } from "./iconos.js";
 import { fichaLimitadaHTML } from "./publico.js";
 import { subirMedios, pintarMedios, borrarMedio } from "./medios.js";
 import { solicitudHTML, activarSolicitudes, marcarMedios } from "./solicitudes.js";
@@ -91,12 +92,12 @@ async function lista() {
     $("#lista").innerHTML = l.length ? l.map((e) => `
       <a class="tarjeta ficha-equipo" href="#/equipos/${encodeURIComponent(e.id)}">
         <div class="t-top"><span class="muted small">ID ${esc(e.id)}</span>${chipEstado(e.estado)}</div>
-        <strong class="t-nombre">${esc(nombreCliente(e))}</strong>
+        <strong class="t-nombre">${conIcono("cliente", esc(nombreCliente(e)))}</strong>
         <dl class="t-datos">
-          <div><dt>Equipo</dt><dd>${esc(e.tipo_motor || "—")}</dd></div>
-          <div><dt>Voltaje</dt><dd>${esc(e.tipo_voltaje || "—")}</dd></div>
-          <div><dt>Ingreso</dt><dd>${fecha(e.creado_en)}</dd></div>
-          <div><dt>Encargado</dt><dd>${esc(e.encargados || "—")}</dd></div>
+          <div><dt>${conIcono("motor", "Equipo")}</dt><dd>${esc(e.tipo_motor || "—")}</dd></div>
+          <div><dt>${conIcono("rayo", "Voltaje")}</dt><dd>${esc(e.tipo_voltaje || "—")}</dd></div>
+          <div><dt>${conIcono("calendario", "Ingreso")}</dt><dd>${fecha(e.creado_en)}</dd></div>
+          <div><dt>${conIcono("persona", "Encargado")}</dt><dd>${esc(e.encargados || "—")}</dd></div>
         </dl>
       </a>`).join("")
       : `<p class="vacio">${equipos.length ? "No hay equipos que coincidan." : "Todavía no hay equipos. Toca “+ Nuevo equipo”."}</p>`;
@@ -274,7 +275,7 @@ async function pintarFuera() {
     <div class="lista" style="margin-top:8px">${data.map((m) => `
       <a class="tarjeta" href="#/equipos/${encodeURIComponent(m.equipo_id)}">
         <div class="t-top"><strong>ID ${esc(m.equipo_id)} · ${esc(m.destino)}</strong>${vencido(m) ? `<span class="chip mal">Atrasado</span>` : ""}</div>
-        <div class="muted small">Salió ${fecha(m.fecha_salida)} · ${txtDias(diasFuera(m))} fuera${m.fecha_estimada ? ` · Retorno estimado ${fecha(m.fecha_estimada)}` : ""}</div>
+        <div class="muted small">${conIcono("calendario", `Salió ${fecha(m.fecha_salida)} · ${txtDias(diasFuera(m))} fuera${m.fecha_estimada ? ` · Retorno estimado ${fecha(m.fecha_estimada)}` : ""}`)}</div>
       </a>`).join("")}</div></details>`;
 }
 
@@ -605,7 +606,7 @@ async function listaCliente() {
     $("#lista").innerHTML = l.length ? l.map((e) => `
       <a class="tarjeta" href="#/equipos/${encodeURIComponent(e.id)}">
         <div class="t-top"><strong>${esc(e.tipo_motor || "Equipo")}</strong>${chipEstado(e.estado)}</div>
-        <div class="muted small">ID ${esc(e.id)} · Ingreso ${fecha(e.creado_en)}${e.tipo_mantenimiento ? " · " + esc(e.tipo_mantenimiento) : ""}</div>
+        <div class="muted small">ID ${esc(e.id)} · ${conIcono("calendario", `Ingreso ${fecha(e.creado_en)}`)}${e.tipo_mantenimiento ? " · " + esc(e.tipo_mantenimiento) : ""}</div>
       </a>`).join("")
       : `<p class="vacio">${data.length ? "No hay equipos que coincidan." : "No tienes equipos registrados."}</p>`;
   };

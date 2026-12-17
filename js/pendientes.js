@@ -4,6 +4,7 @@ import {
   sb, H, $, $$, esc, aviso, msgError, msgCarga, dato, vista, cargando, fecha, fmtHora, hoy, nf, descargarCSV,
   clientesEmpresa, filtroClienteFechas, pasaClienteFechas, nombreCSV, campoCliente, activarCampoCliente, clienteElegido, esAdmin,
 } from "./nucleo.js";
+import { conIcono } from "./iconos.js";
 import { solicitudHTML, activarSolicitudes } from "./solicitudes.js";
 
 // Solo jefe eléctrico y admin (lo revisa el router)
@@ -66,10 +67,10 @@ async function lista() {
     $("#p-lista").innerHTML = l.length ? l.map((p) => `
       <a class="tarjeta" href="#/pendientes/${p.id}">
         <div class="t-top"><strong>${esc(p.nombre)}</strong><span>${chip(p.estado)}</span></div>
-        <div class="muted">${[p.lugar, p.clientes?.nombre].filter(Boolean).map(esc).join(" · ") || "Sin lugar indicado"}</div>
-        <div class="muted small">${p.fecha_estimada ? "Fecha estimada " + fecha(p.fecha_estimada) : "Sin fecha estimada"}
+        <div class="muted">${conIcono("ubicacion", [p.lugar, p.clientes?.nombre].filter(Boolean).map(esc).join(" · ") || "Sin lugar indicado")}</div>
+        <div class="muted small">${conIcono("calendario", p.fecha_estimada ? "Fecha estimada " + fecha(p.fecha_estimada) : "Sin fecha estimada")}
           ${atrasado(p) ? ` <span class="chip mal">Atrasado</span>` : ""}
-          · ${p.proyecto_materiales.length} material${p.proyecto_materiales.length === 1 ? "" : "es"} · <b>${clp(total(p))}</b>${p.agregar_iva ? " con IVA" : ""}</div>
+          · ${conIcono("caja", `${p.proyecto_materiales.length} material${p.proyecto_materiales.length === 1 ? "" : "es"}`)} · <b>${clp(total(p))}</b>${p.agregar_iva ? " con IVA" : ""}</div>
       </a>`).join("")
       : `<p class="vacio">${data.length ? "No hay proyectos con este filtro." : "Todavía no hay proyectos. Toca “+ Nuevo proyecto”."}</p>`;
   };

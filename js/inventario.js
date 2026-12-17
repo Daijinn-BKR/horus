@@ -3,6 +3,7 @@ import {
   sb, H, $, esc, aviso, msgError, vista, cargando, alSalirDeVista, fmtHora, nf, descargarCSV,
   esAdmin, abrirLector, cerrarLector,
 } from "./nucleo.js";
+import { conIcono } from "./iconos.js";
 import { solicitudHTML, activarSolicitudes } from "./solicitudes.js";
 
 export const rutas = [
@@ -148,7 +149,7 @@ function pintarProductos() {
 function tarjeta(p) {
   return `<article class="producto ${esBajo(p) && p.activo ? "bajo" : ""}">
     <div><h3>${esc(p.nombre)}</h3>
-      <div class="muted small">${esc(p.codigo)}${p.ubicacion ? " · " + esc(p.ubicacion) : ""}${p.categoria ? " · " + esc(p.categoria) : ""}</div></div>
+      <div class="muted small">${esc(p.codigo)}${p.ubicacion ? " · " + conIcono("ubicacion", esc(p.ubicacion)) : ""}${p.categoria ? " · " + esc(p.categoria) : ""}</div></div>
     <div class="t-top"><div class="stock">${nf.format(p.stock)} <small>${esc(p.unidad)}</small></div>
       ${esBajo(p) ? `<span class="chip warn">Stock bajo (mín. ${nf.format(p.stock_minimo)})</span>` : ""}</div>
     <div class="acciones">${p.activo ? `

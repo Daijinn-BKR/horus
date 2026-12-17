@@ -3,6 +3,7 @@ import {
   sb, H, $, $$, esc, dato, aviso, msgError, vista, cargando, fecha, hoy, nf, descargarCSV,
   clientesEmpresa, filtroClienteFechas, pasaClienteFechas, nombreCSV, checksPersonal, fotosPersonal, campoCliente, activarCampoCliente, clienteElegido, esAdmin,
 } from "./nucleo.js";
+import { conIcono } from "./iconos.js";
 import { solicitudHTML, activarSolicitudes } from "./solicitudes.js";
 
 export const rutas = [
@@ -66,9 +67,9 @@ async function lista() {
     $("#lista").innerHTML = vistos.length ? vistos.map((b) => `
       <a class="tarjeta" href="#/bobinado/${b.id}">
         <div class="t-top"><strong>${esc(motorTxt(b))}</strong><span class="chip ${claseEst[b.estado] || "info"}">${esc(b.estado)}</span></div>
-        <div>${esc(b.clientes?.nombre || "Sin cliente")}</div>
-        <div class="muted small">${[fecha(b.fecha), potenciaTxt(b), b.rpm ? b.rpm + " RPM" : "", b.ranuras ? b.ranuras + " ranuras" : ""]
-          .filter(Boolean).map(esc).join(" · ")}</div>
+        <div>${conIcono("cliente", esc(b.clientes?.nombre || "Sin cliente"))}</div>
+        <div class="muted small">${[b.fecha && conIcono("calendario", fecha(b.fecha)), [potenciaTxt(b), b.rpm ? b.rpm + " RPM" : "", b.ranuras ? b.ranuras + " ranuras" : ""]
+          .filter(Boolean).map(esc).join(" · ")].filter(Boolean).join(" · ")}</div>
       </a>`).join("") : `<p class="vacio">${data.length ? "Ningún bobinado coincide con la búsqueda." : "Aún no hay bobinados registrados."}</p>`;
   };
   $("#b-txt").oninput = pintar;
